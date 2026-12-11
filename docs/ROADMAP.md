@@ -1,40 +1,94 @@
 # T3 Roadmap
 
-## MVP (this repo state)
+## 🧭 Flow
 
-- [x] Local Node.js + SQLite app (no external deps)
-- [x] Real CLI detection for `codex`, `claude`, `agy`
-- [x] Agent registry + clone lifecycle
-- [x] Shared memory CRUD/search/export/import with secret guard
-- [x] Task planning (single/parallel/review) + execution via adapters
-- [x] Communication bus + task/message timeline
-- [x] Command center UI + SSE updates
-- [x] Basic tests (store, registry, planner)
+```mermaid
+flowchart LR
+    P0[✅ P0\nMVP Foundation] --> P1[🔜 P1\n⚙️ Orchestration]
+    P0 --> P2[🔜 P2\n🔌 CLI Integration]
+    P1 --> P3[⏳ P3\n🧠 Shared Brain]
+    P2 --> P3
+    P3 --> P4[⏳ P4\n🛡️ Security]
+    P4 --> P5[⏳ P5\n🖥️ Product]
+    P5 --> P6[⏳ P6\n🏢 Scale]
 
-## Next
+    P0:::done
+    P1:::next
+    P2:::next
+    P3:::later
+    P4:::later
+    P5:::later
+    P6:::later
 
-### Orchestration quality
-- LLM-backed planning mode (using a configured local CLI adapter as planner)
-- Better dependency graph UI and per-step retry/cancel
-- Agent capability scoring from historical task outcomes
+    classDef done fill:#1f3a2e,stroke:#7cc7a3,color:#dff6ea;
+    classDef next fill:#2a2418,stroke:#d7a86e,color:#f6e7c8;
+    classDef later fill:#1a1f27,stroke:#667485,color:#d7dde5;
+```
 
-### Real CLI deep integration
-- Parse structured output modes (`--json` / stream-json) per CLI
-- Detect auth state via dedicated commands where supported
-- Session resume/fork mapping to T3 task runs
+## 🗓️ Timeline
 
-### Shared brain upgrades
-- Embedding-based semantic search (optional local model/provider)
-- Memory review queue for low-confidence/sensitive items
-- Memory linking to tasks/runs/files
+```mermaid
+timeline
+    title T3 Delivery Timeline
+    ✅ P0 · MVP
+      : 🟢 Node.js + SQLite
+      : 🟢 CLI detect (codex/claude/agy)
+      : 🟢 Agent registry + shadow clones
+      : 🟢 Shared brain + secret guard
+      : 🟢 Planner + execution (single/parallel/review)
+      : 🟢 Bus + task/message timeline
+      : 🟢 Workspace UX (path + multi-agent composer)
+      : 🟢 Tests (store/registry/planner)
+    🔜 P1 · ⚙️ Orchestration
+      : 🟡 LLM planning
+      : 🟡 Dependency graph + retry/cancel
+      : 🟡 Capability/history selection
+      : 🟡 Cancel in-flight runs
+    🔜 P2 · 🔌 CLI Integration
+      : 🟡 Structured output (--json/stream-json)
+      : 🟡 Auth/model/session detect
+      : 🟡 Session resume/fork -> T3 runs
+      : 🟡 Quota/rate-limit awareness
+    ⏳ P3 · 🧠 Shared Brain
+      : ⚪ Embedding semantic search
+      : ⚪ Memory review queue
+      : ⚪ Memory links (tasks/runs/files)
+      : ⚪ Retention/expiration
+    ⏳ P4 · 🛡️ Security
+      : ⚪ Command allowlists/sandbox
+      : ⚪ Per-agent workspace ACLs
+      : ⚪ OS keychain / encrypted vault
+      : ⚪ Budget/concurrency guardrails
+    ⏳ P5 · 🖥️ Product
+      : ⚪ Desktop (Tauri/Electron)
+      : ⚪ Live terminal/diff viewer
+      : ⚪ Multi-project + saved workflows
+      : ⚪ E2E integration tests
+```
 
-### Security & reliability
-- Stronger command sandboxing / allowlists per agent
-- Per-agent workspace ACLs
-- Encrypted secrets vault integration (OS keychain)
-- Budget/rate/quota tracking from real provider usage
+## 🔄 Phase Flow
 
-### UX
-- Live streaming terminal output per run
-- Diff/result viewer and artifact attachments
-- Multi-project workspaces and saved workflows
+```mermaid
+flowchart TD
+    S([▶ Start]) --> D0{P0 MVP ✅}
+    D0 -->|done| D1{P1 ⚙️}
+    D0 -->|done| D2{P2 🔌}
+    D1 --> D3{P3 🧠}
+    D2 --> D3
+    D3 --> D4{P4 🛡️}
+    D4 --> D5{P5 🖥️}
+    D5 --> D6{P6 🏢}
+    D6 --> E([🏁])
+
+    D0:::done
+    D1:::next
+    D2:::next
+    D3:::later
+    D4:::later
+    D5:::later
+    D6:::later
+
+    classDef done fill:#1f3a2e,stroke:#7cc7a3,color:#dff6ea;
+    classDef next fill:#2a2418,stroke:#d7a86e,color:#f6e7c8;
+    classDef later fill:#1a1f27,stroke:#667485,color:#d7dde5;
+```
