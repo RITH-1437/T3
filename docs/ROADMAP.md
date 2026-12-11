@@ -1,16 +1,16 @@
-# T3 Roadmap
+# 🗺️ T3 Roadmap
 
 ## 🧭 Flow
 
 ```mermaid
 flowchart LR
-    P0[✅ P0\nMVP Foundation] --> P1[🔜 P1\n⚙️ Orchestration]
-    P0 --> P2[🔜 P2\n🔌 CLI Integration]
-    P1 --> P3[⏳ P3\n🧠 Shared Brain]
+    P0[✅ P0<br/>MVP Foundation] --> P1[🔜 P1<br/>⚙️ Orchestration]
+    P0 --> P2[🔜 P2<br/>🔌 CLI Integration]
+    P1 --> P3[⏳ P3<br/>🧠 Shared Brain]
     P2 --> P3
-    P3 --> P4[⏳ P4\n🛡️ Security]
-    P4 --> P5[⏳ P5\n🖥️ Product]
-    P5 --> P6[⏳ P6\n🏢 Scale]
+    P3 --> P4[⏳ P4<br/>🛡️ Security]
+    P4 --> P5[⏳ P5<br/>🖥️ Product]
+    P5 --> P6[⏳ P6<br/>🏢 Scale]
 
     P0:::done
     P1:::next
@@ -32,20 +32,20 @@ timeline
     title T3 Delivery Timeline
     ✅ P0 · MVP
       : 🟢 Node.js + SQLite
-      : 🟢 CLI detect (codex/claude/agy)
+      : 🟢 CLI detect (codex / claude / agy)
       : 🟢 Agent registry + shadow clones
       : 🟢 Shared brain + secret guard
-      : 🟢 Planner + execution (single/parallel/review)
+      : 🟢 Planner + execution (single / parallel / review)
       : 🟢 Bus + task/message timeline
       : 🟢 Workspace UX (path + multi-agent composer)
-      : 🟢 Tests (store/registry/planner)
+      : 🟢 Tests (store / registry / planner)
     🔜 P1 · ⚙️ Orchestration
-      : 🟡 LLM planning
+      : 🟡 LLM-backed planning
       : 🟡 Dependency graph + retry/cancel
       : 🟡 Capability/history selection
       : 🟡 Cancel in-flight runs
     🔜 P2 · 🔌 CLI Integration
-      : 🟡 Structured output (--json/stream-json)
+      : 🟡 Structured output (--json / stream-json)
       : 🟡 Auth/model/session detect
       : 🟡 Session resume/fork -> T3 runs
       : 🟡 Quota/rate-limit awareness
@@ -70,15 +70,15 @@ timeline
 
 ```mermaid
 flowchart TD
-    S([▶ Start]) --> D0{P0 MVP ✅}
-    D0 -->|done| D1{P1 ⚙️}
-    D0 -->|done| D2{P2 🔌}
-    D1 --> D3{P3 🧠}
+    S([▶ Start]) --> D0{✅ P0 MVP}
+    D0 -->|done| D1{🔜 P1 ⚙️}
+    D0 -->|done| D2{🔜 P2 🔌}
+    D1 --> D3{⏳ P3 🧠}
     D2 --> D3
-    D3 --> D4{P4 🛡️}
-    D4 --> D5{P5 🖥️}
-    D5 --> D6{P6 🏢}
-    D6 --> E([🏁])
+    D3 --> D4{⏳ P4 🛡️}
+    D4 --> D5{⏳ P5 🖥️}
+    D5 --> D6{⏳ P6 🏢}
+    D6 --> E([🏁 Ship])
 
     D0:::done
     D1:::next
@@ -92,3 +92,17 @@ flowchart TD
     classDef next fill:#2a2418,stroke:#d7a86e,color:#f6e7c8;
     classDef later fill:#1a1f27,stroke:#667485,color:#d7dde5;
 ```
+
+## 🔑 Legend
+
+| Sign | Meaning |
+|---|---|
+| ✅ / 🟢 | Done |
+| 🔜 / 🟡 | Next |
+| ⏳ / ⚪ | Planned later |
+| ⚙️ | Orchestration |
+| 🔌 | CLI integration |
+| 🧠 | Shared brain |
+| 🛡️ | Security |
+| 🖥️ | Product/UX |
+| 🏢 | Scale |
