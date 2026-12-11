@@ -3,16 +3,27 @@ import { Store } from '../db/store.js';
 import { createDefaultSettings } from '../core/config.js';
 import { AgentRegistry } from '../core/registry.js';
 import { Orchestrator } from '../core/orchestrator.js';
-import { createServer } from './index.js';
+import { createServer, T3_VERSION } from './index.js';
+import { isLoopbackHost } from './security.js';
 import path from 'node:path';
 import fs from 'node:fs';
 
 const settings = createDefaultSettings(process.env);
+
+// T3 launches agents that edit files and run commands: never expose it to a network unauthenticated.
+if (!isLoopbackHost(settings.host) && !settings.authToken) {
+  console.error(`[T3] Refusing to listen on non-loopback host "${settings.host}" without T3_AUTH_TOKEN.`);
+  console.error('[T3] Set T3_AUTH_TOKEN to a long random value, or use T3_HOST=127.0.0.1.');
+  process.exit(1);
+}
+
 const dbPath = path.resolve(settings.dbPath);
 fs.mkdirSync(path.dirname(dbPath), { recursive: true });
 
 const db = openDb(dbPath);
 const store = new Store(db);
+const recovered = store.recoverInterruptedWork();
+const pruned = store.pruneRunLogs(settings.logRetentionDays);
 const registry = new AgentRegistry(store);
 registry.ensureOriginalAgents();
 
@@ -20,11 +31,29 @@ const orchestrator = new Orchestrator({ store, registry, settings });
 const server = createServer({ store, registry, orchestrator, settings });
 
 server.listen(settings.port, settings.host, () => {
-  console.log(`[T3] Command Center running at http://${settings.host}:${settings.port}`);
+  const base = `http://${settings.host.includes(':') ? `[${settings.host}]` : settings.host}:${settings.port}`;
+  console.log(`[T3] Command Center v${T3_VERSION} running at ${base}`);
+  if (settings.authToken) console.log(`[T3] Auth token required. Sign in once at ${base}/?token=<T3_AUTH_TOKEN>`);
+  console.log(`[T3] WebSocket stream: ${base.replace('http', 'ws')}/ws (SSE fallback: /api/events)`);
   console.log(`[T3] DB: ${dbPath}`);
-  console.log(`[T3] Workspace: ${settings.workspaceRoot}`);
-  console.log(`[T3] Agents detected: ${registry.list().filter(a=>a.type==='original').map(a=>`${a.name}=${a.status}`).join(', ')}`);
+  console.log(`[T3] Workspace: ${orchestrator.getSettings().workspaceRoot}`);
+  if (recovered.tasks || recovered.runs || recovered.sessions) {
+    console.log(`[T3] Recovered interrupted state: ${JSON.stringify(recovered)}`);
+  }
+  if (pruned) console.log(`[T3] Pruned ${pruned} run-log line(s) older than ${settings.logRetentionDays} day(s).`);
+  console.log(`[T3] Agents detected: ${registry.list().filter(a => a.type === 'original').map(a => `${a.name}=${a.status}`).join(', ')}`);
 });
 
-process.on('SIGINT', () => { console.log('\n[T3] Shutting down...'); server.close(() => process.exit(0)); });
-process.on('SIGTERM', () => { server.close(() => process.exit(0)); });
+let shuttingDown = false;
+async function shutdown(signal) {
+  if (shuttingDown) { process.exit(1); } // second Ctrl+C forces exit
+  shuttingDown = true;
+  console.log(`\n[T3] ${signal}: stopping agent processes and shutting down...`);
+  const force = setTimeout(() => process.exit(1), 5000);
+  force.unref();
+  try { await server.shutdown(`Server ${signal}`); } catch {}
+  try { db.close(); } catch {}
+  process.exit(0);
+}
+process.on('SIGINT', () => shutdown('SIGINT'));
+process.on('SIGTERM', () => shutdown('SIGTERM'));

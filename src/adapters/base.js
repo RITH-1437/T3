@@ -1,13 +1,24 @@
 import { spawn, spawnSync } from 'node:child_process';
-import { detectCommand, safeReadHelp, redactSecrets, short } from '../core/utils.js';
+import { detectCommand, safeReadHelp, redactSecrets, short, killProcessTree } from '../core/utils.js';
 
-function resolveInvocation(command, resolvedPath, args) {
+const DETECT_TTL_MS = 60_000;
+// cmd.exe re-parses the whole command line of a .cmd/.bat shim, so these characters in an
+// argument could chain extra commands, and newlines silently truncate it.
+const CMD_UNSAFE = /[\r\n"%!^&|<>()]/;
+
+export class UnsafeArgumentError extends Error {}
+
+export function resolveInvocation(command, resolvedPath, args) {
   const p = (resolvedPath || command).toLowerCase();
   if (process.platform === 'win32') {
     if (p.endsWith('.ps1')) {
       return { cmd: 'powershell.exe', args: ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', resolvedPath, ...args], shell: false };
     }
     if (p.endsWith('.cmd') || p.endsWith('.bat')) {
+      const bad = args.find(a => CMD_UNSAFE.test(String(a)));
+      if (bad !== undefined) {
+        throw new UnsafeArgumentError(`Refusing to pass an argument containing shell metacharacters or newlines to ${resolvedPath}; send the prompt over stdin instead.`);
+      }
       return { cmd: 'cmd.exe', args: ['/d', '/s', '/c', resolvedPath, ...args], shell: false };
     }
   }
@@ -21,9 +32,19 @@ export class BaseCLIAdapter {
     this.id = definition.id;
     this.name = definition.name;
     this.cliCommand = definition.cliCommand;
+    this._detectCache = null;
   }
 
-  detect() {
+  /** Cached detection: spawning `where`, `--help` and `--version` before every run is slow. */
+  detect({ force = false } = {}) {
+    const c = this._detectCache;
+    if (!force && c && Date.now() - c.at < DETECT_TTL_MS) return c.value;
+    const value = this._detectUncached();
+    this._detectCache = { at: Date.now(), value };
+    return value;
+  }
+
+  _detectUncached() {
     const found = detectCommand(this.cliCommand);
     const help = found.installed ? safeReadHelp(this.cliCommand) : { ok: false, text: 'CLI not found on PATH', status: -1 };
     const version = found.installed ? this.version(found.path) : null;
@@ -40,7 +61,7 @@ export class BaseCLIAdapter {
 
   version(resolvedPath) {
     try {
-      const inv = resolveInvocation(this.cliCommand, resolvedPath, ['--version']);
+      const inv = resolveInvocation(this.cliCommand, resolvedPath, ['--version']); // safe constant arg
       const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 10000, shell: inv.shell, windowsHide: true });
       const out = `${r.stdout || ''} ${r.stderr || ''}`.trim();
       return out.split(/\r?\n/).find(Boolean)?.slice(0, 120) || null;
@@ -60,9 +81,13 @@ export class BaseCLIAdapter {
   }
 
   async runPrompt(prompt, options = {}) {
-    const detection = this.detect();
+    let detection = this.detect();
+    if (!detection.installed) detection = this.detect({ force: true }); // maybe installed since last check
     if (!detection.installed) {
       return { ok: false, status: 'missing', error: `${this.cliCommand} is not installed or not on PATH.`, detection };
+    }
+    if (options.model && !/^[A-Za-z0-9][\w.:/[\]-]{0,80}$/.test(String(options.model))) {
+      return { ok: false, status: 'invalid_config', error: `Invalid model name for ${this.cliCommand}: ${options.model}`, detection };
     }
     const { args, stdin } = this.buildRunArgs(prompt, options);
     return await this._spawn(args, { ...options, stdin, detection });
@@ -73,44 +98,114 @@ export class BaseCLIAdapter {
     const cwd = options.cwd || process.cwd();
     const startedAt = new Date().toISOString();
     const detection = options.detection || {};
-    const inv = resolveInvocation(this.cliCommand, detection.path, args);
+    let inv;
+    try {
+      inv = resolveInvocation(this.cliCommand, detection.path, args);
+    } catch (err) {
+      return Promise.resolve({
+        ok: false, status: 'spawn_error', error: err.message, output: '', stdout: '', stderr: '',
+        exitCode: null, startedAt, finishedAt: new Date().toISOString(), args, detection,
+      });
+    }
     return new Promise((resolve) => {
       let stdout = '';
       let stderr = '';
       let settled = false;
       let timedOut = false;
+      let cancelled = false;
+
+      if (options.signal?.aborted) {
+        return resolve({
+          ok: false,
+          status: 'cancelled',
+          output: '',
+          error: 'Cancelled before start',
+          stdout: '',
+          stderr: '',
+          exitCode: null,
+          startedAt,
+          finishedAt: new Date().toISOString(),
+          args,
+          detection,
+        });
+      }
+
       const child = spawn(inv.cmd, inv.args, {
         cwd,
         env: { ...process.env, ...(options.env || {}) },
         shell: inv.shell,
         windowsHide: true,
+        detached: process.platform !== 'win32',
       });
       if (typeof options.onSpawn === 'function') options.onSpawn(child);
 
+      const onAbort = () => {
+        cancelled = true;
+        killProcessTree(child);
+      };
+      if (options.signal) {
+        options.signal.addEventListener('abort', onAbort, { once: true });
+      }
+
       const timer = setTimeout(() => {
         timedOut = true;
-        try { child.kill('SIGTERM'); } catch {}
-        setTimeout(() => { try { child.kill('SIGKILL'); } catch {} }, 3000).unref?.();
+        killProcessTree(child);
       }, timeoutMs);
 
-      child.stdout.on('data', (d) => { stdout += d.toString(); if (stdout.length > 200000) stdout = stdout.slice(0, 200000) + '\n...[truncated]'; options.onStdout?.(d.toString()); });
-      child.stderr.on('data', (d) => { stderr += d.toString(); if (stderr.length > 100000) stderr = stderr.slice(0, 100000) + '\n...[truncated]'; options.onStderr?.(d.toString()); });
+      const cleanup = () => {
+        clearTimeout(timer);
+        if (options.signal) options.signal.removeEventListener('abort', onAbort);
+      };
+
+      child.stdout.on('data', (d) => {
+        const text = redactSecrets(d.toString());
+        stdout += text;
+        if (stdout.length > 250000) stdout = stdout.slice(0, 250000) + '\n...[truncated]';
+        options.onStdout?.(text);
+      });
+      child.stderr.on('data', (d) => {
+        const text = redactSecrets(d.toString());
+        stderr += text;
+        if (stderr.length > 120000) stderr = stderr.slice(0, 120000) + '\n...[truncated]';
+        options.onStderr?.(text);
+      });
       child.on('error', (err) => {
-        if (settled) return; settled = true; clearTimeout(timer);
-        resolve({ ok: false, status: 'spawn_error', error: redactSecrets(err.message), stdout: redactSecrets(stdout), stderr: redactSecrets(stderr), exitCode: null, startedAt, finishedAt: new Date().toISOString(), args });
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve({
+          ok: false,
+          status: cancelled ? 'cancelled' : 'spawn_error',
+          error: cancelled ? 'Cancelled by user' : redactSecrets(err.message),
+          output: redactSecrets(stdout.trim()),
+          stdout: redactSecrets(stdout),
+          stderr: redactSecrets(stderr),
+          exitCode: null,
+          pid: child.pid ?? null,
+          startedAt,
+          finishedAt: new Date().toISOString(),
+          args,
+          detection,
+        });
       });
       child.on('close', (code) => {
-        if (settled) return; settled = true; clearTimeout(timer);
+        if (settled) return;
+        settled = true;
+        cleanup();
         const out = redactSecrets(stdout.trim());
         const err = redactSecrets(stderr.trim());
+        const status = cancelled ? 'cancelled' : (timedOut ? 'timeout' : (code === 0 ? 'completed' : 'failed'));
         resolve({
-          ok: code === 0 && !timedOut,
-          status: timedOut ? 'timeout' : (code === 0 ? 'completed' : 'failed'),
+          ok: code === 0 && !timedOut && !cancelled,
+          status,
           output: out,
-          error: timedOut ? `Timed out after ${timeoutMs}ms` : (code === 0 ? null : (err || out || `Exit code ${code}`)),
+          error: cancelled
+            ? 'Cancelled by user'
+            : (timedOut ? `Timed out after ${timeoutMs}ms` : (code === 0 ? null : (err || out || `Exit code ${code}`))),
           stdout: out,
           stderr: err,
           exitCode: code,
+          pid: child.pid ?? null,
           startedAt,
           finishedAt: new Date().toISOString(),
           args,

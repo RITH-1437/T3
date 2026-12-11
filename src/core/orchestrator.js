@@ -2,17 +2,72 @@ import { uid, now } from '../db/db.js';
 import { emit } from './events.js';
 import { sanitizeForMemory, shouldRequireApproval, evaluateObjectiveSafety } from './policy.js';
 import { short } from './utils.js';
+import { WorkspaceGuard, snapshotDirectory } from './workspace_guard.js';
+import { parseAgentDirectives, buildCollaborationPrompt, resolveTargetMention } from './agent_communicator.js';
+
+const MAX_FOLLOWUPS_PER_SESSION = 6;
+const FINISHED_STATUSES = new Set(['completed', 'failed', 'cancelled']);
+const FAILED_STEP_STATUSES = new Set(['failed', 'cancelled', 'skipped']);
 
 export class Orchestrator {
-  constructor({ store, registry, settings }) {
+  constructor({ store, registry, settings, workspaceGuard }) {
     this.store = store;
     this.registry = registry;
     this.settings = settings;
-    this.activeRuns = new Map(); // runId -> child process handle metadata
+    this.workspaceGuard = workspaceGuard || new WorkspaceGuard();
+
+    this.activeRuns = new Map(); // runId -> { controller, agentId, taskId, sessionId, child }
+    this.sessionControllers = new Map(); // sessionId -> { controller, paused, pauseWaiters: [], redirects: [], followUpCount: 0, runningPromise }
+    this._activeSlots = 0;
+    this._slotQueue = [];
+    this._agentRunCounts = new Map(); // agentId -> concurrent runs (an agent can answer a question while working)
+  }
+
+  /** Stop every in-flight run and session (server shutdown). */
+  shutdown(reason = 'Server shutting down') {
+    for (const ctrl of this.sessionControllers.values()) {
+      try { ctrl.controller.abort(new Error(reason)); } catch {}
+      for (const w of ctrl.pauseWaiters.splice(0)) { w.cleanup?.(); w.reject(new Error(reason)); }
+    }
+    for (const meta of this.activeRuns.values()) {
+      try { meta.controller.abort(new Error(reason)); } catch {}
+    }
+    for (const sessionId of this.sessionControllers.keys()) this.workspaceGuard.cleanupSession(sessionId);
+  }
+
+  _agentRunStarted(agentId, currentTask) {
+    this._agentRunCounts.set(agentId, (this._agentRunCounts.get(agentId) || 0) + 1);
+    this.store.updateAgentStatus(agentId, 'busy', { current_task: currentTask, progress: 15 });
+    emit('agent:update', this.store.getAgent(agentId));
+  }
+
+  _agentRunFinished(agentId, { offline = false } = {}) {
+    const left = Math.max(0, (this._agentRunCounts.get(agentId) || 1) - 1);
+    if (left) this._agentRunCounts.set(agentId, left); else this._agentRunCounts.delete(agentId);
+    if (!this.store.getAgent(agentId)) return; // clone removed meanwhile
+    if (offline) this.store.updateAgentStatus(agentId, 'offline', { last_seen_at: now(), current_task: null, progress: 0 });
+    else if (!left) this.store.updateAgentStatus(agentId, 'idle', { last_seen_at: now(), current_task: null, progress: 0 });
+    emit('agent:update', this.store.getAgent(agentId));
+  }
+
+  /** Remove shadow clones T3 spawned automatically for a session, once they are idle. */
+  _cleanupSessionClones(sessionId, cloneIds = []) {
+    const ctrl = this.sessionControllers.get(sessionId);
+    const ids = new Set([...(cloneIds || []), ...(ctrl?.spawnedClones || [])]);
+    for (const id of ids) {
+      const agent = this.store.getAgent(id);
+      if (!agent || agent.type !== 'clone' || this._agentRunCounts.get(id)) continue;
+      try {
+        if (agent.status === 'busy') this.store.updateAgentStatus(id, 'idle', { current_task: null, progress: 0 });
+        this.registry.removeClone(id);
+        this.audit('t3', 'clone.removed', 'agent', id, { sessionId, reason: 'session finished' });
+        emit('agent:update', { id, removed: true });
+      } catch {}
+    }
+    if (ctrl) ctrl.spawnedClones = [];
   }
 
   getSettings() {
-    // merge DB overrides
     const db = this.store.allSettings();
     return { ...this.settings, ...db };
   }
@@ -25,39 +80,342 @@ export class Orchestrator {
     return msg;
   }
 
+  postCollabMessage(data) {
+    const msg = this.store.createCollabMessage(data);
+    emit('collab:message', msg);
+    // Also mirror key team messages into legacy messages bus for full backward compatibility
+    if (data.mirrorToBus !== false) {
+      try {
+        const busMsg = this.store.createMessage({
+          from_agent_id: data.from_agent_id ?? 't3',
+          to_agent_id: data.to_agent_id ?? null,
+          task_id: data.task_id ?? null,
+          kind: this._mapCollabKindToBusKind(data.kind),
+          content: data.content,
+          metadata: { ...(data.metadata || {}), sessionId: data.session_id, channel: data.channel || 'team', collabKind: data.kind },
+        });
+        emit('message', busMsg);
+      } catch {}
+    }
+    return msg;
+  }
+
+  _mapCollabKindToBusKind(kind) {
+    if (['assignment', 'delegation'].includes(kind)) return 'handoff';
+    if (['question'].includes(kind)) return 'request';
+    if (['output', 'review', 'summary', 'finding', 'answer'].includes(kind)) return 'report';
+    if (['plan', 'control', 'system', 'conflict', 'decision'].includes(kind)) return 'system';
+    return 'message';
+  }
+
   audit(actor, action, target_type, target_id, detail) {
     const id = this.store.audit(actor, action, target_type, target_id, detail);
     emit('audit', { id, actor, action, target_type, target_id, detail, created_at: now() });
     return id;
   }
 
+  // Concurrency semaphore respecting maxParallelTasks
+  async _acquireSlot(signal) {
+    const max = Math.max(1, Number(this.getSettings().maxParallelTasks || 3));
+    if (this._activeSlots < max) {
+      this._activeSlots++;
+      return;
+    }
+    await new Promise((resolve, reject) => {
+      const entry = { resolve, reject };
+      const onAbort = () => {
+        const idx = this._slotQueue.indexOf(entry);
+        if (idx >= 0) this._slotQueue.splice(idx, 1);
+        reject(new Error('Cancelled while waiting for execution slot'));
+      };
+      if (signal) {
+        if (signal.aborted) return onAbort();
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      entry.onAbort = onAbort;
+      entry.signal = signal;
+      this._slotQueue.push(entry);
+    });
+    this._activeSlots++;
+  }
+
+  _releaseSlot() {
+    this._activeSlots = Math.max(0, this._activeSlots - 1);
+    const max = Math.max(1, Number(this.getSettings().maxParallelTasks || 3));
+    while (this._activeSlots < max && this._slotQueue.length > 0) {
+      const next = this._slotQueue.shift();
+      if (next.signal && next.onAbort) next.signal.removeEventListener('abort', next.onAbort);
+      next.resolve();
+      break;
+    }
+  }
+
+  _getSessionCtrl(sessionId) {
+    let ctrl = this.sessionControllers.get(sessionId);
+    if (!ctrl) {
+      ctrl = {
+        controller: new AbortController(),
+        paused: false,
+        pauseWaiters: [],
+        redirects: [],
+        followUpCount: 0,
+        spawnedClones: [],
+      };
+      this.sessionControllers.set(sessionId, ctrl);
+    }
+    return ctrl;
+  }
+
+  async _waitIfPaused(sessionId, signal) {
+    const ctrl = this.sessionControllers.get(sessionId);
+    if (!ctrl || !ctrl.paused) return;
+    await new Promise((resolve, reject) => {
+      const waiter = { resolve, reject };
+      const onAbort = () => {
+        const i = ctrl.pauseWaiters.indexOf(waiter);
+        if (i >= 0) ctrl.pauseWaiters.splice(i, 1);
+        reject(new Error('Cancelled while paused'));
+      };
+      if (signal) {
+        if (signal.aborted) return onAbort();
+        signal.addEventListener('abort', onAbort, { once: true });
+      }
+      waiter.cleanup = () => signal?.removeEventListener('abort', onAbort);
+      ctrl.pauseWaiters.push(waiter);
+    });
+  }
+
   planObjective(objective, options = {}) {
     const text = String(objective || '').trim();
     if (!text) throw new Error('Objective is required');
-    const agents = this.registry.list().filter(a => a.type === 'original');
-    const available = agents.filter(a => this.registry.canAcceptWork(a));
-    const requested = Array.isArray(options.agentIds) && options.agentIds.length ? options.agentIds : this._pickAgents(text, agents);
+    const allAgents = this.registry.list();
+    const originals = allAgents.filter(a => a.type === 'original');
+    const available = originals.filter(a => this.registry.canAcceptWork(a));
+    const requested = Array.isArray(options.agentIds) && options.agentIds.length
+      ? options.agentIds
+      : this._pickAgents(text, originals, options.mode);
     const mode = options.mode || (requested.length > 1 ? 'parallel' : 'single');
     const cloneCount = Math.max(0, Math.min(Number(options.cloneCount || 0), this.getSettings().maxClonesPerAgent));
 
+    // Include any pre-spawned clone IDs passed in options.cloneIds
+    const cloneIds = Array.isArray(options.cloneIds) ? options.cloneIds : [];
+    const activeRoster = [...new Set([...requested, ...cloneIds])];
+
     const steps = [];
-    if (mode === 'parallel') {
-      for (const agentId of requested) {
-        steps.push({ id: uid('step'), kind: 'execute', agentId, prompt: this._promptFor(agentId, text, 'parallel'), status: 'pending' });
+    if (mode === 'collaborative') {
+      const workers = activeRoster.length ? activeRoster : [available[0]?.id || originals[0]?.id || 'codex'];
+      const auditSteps = [];
+      const implSteps = [];
+      const reviewSteps = [];
+
+      // Phase 1: Parallel Audit & Discovery
+      for (let i = 0; i < workers.length; i++) {
+        const agentId = workers[i];
+        const focus = this._auditFocusFor(agentId, i);
+        const s = {
+          id: uid('step'),
+          kind: 'audit',
+          phase: 'audit',
+          role: focus.role,
+          title: `${focus.title}`,
+          agentId,
+          writeCapable: false,
+          prompt: `Audit the project for the objective: "${text}".\nFocus area: ${focus.detail}\nShare key discoveries with [FINDING] tags, flag risks, and propose concrete implementation steps.`,
+          status: 'pending',
+          progress: 0,
+          dependsOn: [],
+        };
+        auditSteps.push(s);
+        steps.push(s);
       }
-      // add consolidation step assigned to T3 (logical)
-      steps.push({ id: uid('step'), kind: 'consolidate', agentId: 't3', prompt: 'Consolidate agent outputs into a final answer.', status: 'pending', dependsOn: steps.map(s => s.id) });
+
+      // Phase 2: Parallel Implementation (depends on Audit)
+      const auditIds = auditSteps.map(s => s.id);
+      const implWorkers = workers.slice(0, Math.max(1, Math.min(workers.length, Number(this.getSettings().maxParallelTasks || 3))));
+      for (let i = 0; i < implWorkers.length; i++) {
+        const agentId = implWorkers[i];
+        const slice = implWorkers.length > 1
+          ? `Slice ${i + 1}/${implWorkers.length} (${this._implRoleFor(agentId, i)})`
+          : 'Primary implementation';
+        const s = {
+          id: uid('step'),
+          kind: 'execute',
+          phase: 'implement',
+          role: slice,
+          title: `Implement: ${slice}`,
+          agentId,
+          writeCapable: true,
+          isolate: implWorkers.length > 1,
+          prompt: `Based on the team's audit findings, implement your assigned scope (${slice}) for: "${text}".\nCoordinate via [FINDING], [QUESTION @agent], or [DECISION] if needed. Verify your changes before reporting back.`,
+          status: 'pending',
+          progress: 0,
+          dependsOn: auditIds,
+        };
+        implSteps.push(s);
+        steps.push(s);
+      }
+
+      // Phase 3: Cross-Review & Testing (depends on Implementation)
+      const implIds = implSteps.map(s => s.id);
+      if (workers.length > 1) {
+        const reviewerA = workers[1];
+        const reviewerB = workers[0];
+        reviewSteps.push({
+          id: uid('step'),
+          kind: 'review',
+          phase: 'review',
+          role: 'Cross-Review & QA',
+          title: 'Cross-review changes & verify quality',
+          agentId: reviewerA,
+          writeCapable: false,
+          prompt: `Cross-review the implementation work produced for "${text}". Check correctness, edge cases, regressions, and alignment with the plan. Emit [TEST: PASS] or [TEST: FAIL] with evidence.`,
+          status: 'pending',
+          progress: 0,
+          dependsOn: implIds,
+        });
+        reviewSteps.push({
+          id: uid('step'),
+          kind: 'test',
+          phase: 'review',
+          role: 'Test & Verification',
+          title: 'Run tests & validate behavior',
+          agentId: reviewerB,
+          writeCapable: false,
+          prompt: `Run project tests/checks and validate the implementation for "${text}". Report concrete results and emit [TEST: PASS] or [TEST: FAIL].`,
+          status: 'pending',
+          progress: 0,
+          dependsOn: implIds,
+        });
+      } else {
+        reviewSteps.push({
+          id: uid('step'),
+          kind: 'test',
+          phase: 'review',
+          role: 'Verify & Test',
+          title: 'Review & run verification tests',
+          agentId: workers[0],
+          writeCapable: false,
+          prompt: `Review your changes and run relevant tests/checks for "${text}". Emit [TEST: PASS] or [TEST: FAIL] with verification details.`,
+          status: 'pending',
+          progress: 0,
+          dependsOn: implIds,
+        });
+      }
+      steps.push(...reviewSteps);
+
+      // Phase 4: CEO T3 Consolidation
+      steps.push({
+        id: uid('step'),
+        kind: 'consolidate',
+        phase: 'consolidate',
+        role: 'CEO Synthesis',
+        title: 'CEO T3 consolidates verified results',
+        agentId: 't3',
+        writeCapable: false,
+        prompt: 'Consolidate all agent findings, diffs, cross-reviews, and test results into an executive final outcome.',
+        status: 'pending',
+        progress: 0,
+        dependsOn: reviewSteps.map(s => s.id),
+      });
+    } else if (mode === 'parallel') {
+      for (const agentId of activeRoster) {
+        steps.push({
+          id: uid('step'),
+          kind: 'execute',
+          phase: 'implement',
+          role: 'parallel',
+          title: `Parallel execution (${agentId})`,
+          agentId,
+          writeCapable: true,
+          isolate: activeRoster.length > 1,
+          prompt: this._promptFor(agentId, text, 'parallel'),
+          status: 'pending',
+          progress: 0,
+          dependsOn: [],
+        });
+      }
+      steps.push({
+        id: uid('step'),
+        kind: 'consolidate',
+        phase: 'consolidate',
+        role: 'CEO Synthesis',
+        title: 'Consolidate parallel outputs',
+        agentId: 't3',
+        prompt: 'Consolidate agent outputs into a final answer.',
+        status: 'pending',
+        progress: 0,
+        dependsOn: steps.map(s => s.id),
+      });
     } else if (mode === 'review') {
-      const primary = requested[0] || available[0]?.id || 'codex';
-      const reviewer = requested[1] || available.find(a => a.id !== primary)?.id || 'claude';
-      const s1 = { id: uid('step'), kind: 'execute', agentId: primary, prompt: this._promptFor(primary, text, 'primary'), status: 'pending' };
-      const s2 = { id: uid('step'), kind: 'review', agentId: reviewer, prompt: `Review and improve the following work for the objective: ${text}\n\nReturn corrected/improved result.`, status: 'pending', dependsOn: [s1.id] };
-      const s3 = { id: uid('step'), kind: 'consolidate', agentId: 't3', prompt: 'Consolidate into final answer.', status: 'pending', dependsOn: [s2.id] };
+      const primary = activeRoster[0] || available[0]?.id || 'codex';
+      const reviewer = activeRoster[1] || available.find(a => a.id !== primary)?.id || 'claude';
+      const s1 = {
+        id: uid('step'),
+        kind: 'execute',
+        phase: 'implement',
+        role: 'primary',
+        title: `Primary execution (${primary})`,
+        agentId: primary,
+        writeCapable: true,
+        prompt: this._promptFor(primary, text, 'primary'),
+        status: 'pending',
+        progress: 0,
+        dependsOn: [],
+      };
+      const s2 = {
+        id: uid('step'),
+        kind: 'review',
+        phase: 'review',
+        role: 'reviewer',
+        title: `Cross-review (${reviewer})`,
+        agentId: reviewer,
+        writeCapable: false,
+        prompt: `Review and improve the following work for the objective: ${text}\n\nReturn corrected/improved result and emit [TEST: PASS] or [TEST: FAIL].`,
+        status: 'pending',
+        progress: 0,
+        dependsOn: [s1.id],
+      };
+      const s3 = {
+        id: uid('step'),
+        kind: 'consolidate',
+        phase: 'consolidate',
+        role: 'CEO Synthesis',
+        title: 'Consolidate final result',
+        agentId: 't3',
+        prompt: 'Consolidate into final answer.',
+        status: 'pending',
+        progress: 0,
+        dependsOn: [s2.id],
+      };
       steps.push(s1, s2, s3);
     } else {
-      const agentId = requested[0] || available[0]?.id || agents[0]?.id || 'codex';
-      steps.push({ id: uid('step'), kind: 'execute', agentId, prompt: this._promptFor(agentId, text, 'single'), status: 'pending' });
-      steps.push({ id: uid('step'), kind: 'consolidate', agentId: 't3', prompt: 'Consolidate into final answer.', status: 'pending', dependsOn: [steps[0].id] });
+      const agentId = activeRoster[0] || available[0]?.id || originals[0]?.id || 'codex';
+      const s1 = {
+        id: uid('step'),
+        kind: 'execute',
+        phase: 'implement',
+        role: 'single',
+        title: `Execute (${agentId})`,
+        agentId,
+        writeCapable: true,
+        prompt: this._promptFor(agentId, text, 'single'),
+        status: 'pending',
+        progress: 0,
+        dependsOn: [],
+      };
+      const s2 = {
+        id: uid('step'),
+        kind: 'consolidate',
+        phase: 'consolidate',
+        role: 'CEO Synthesis',
+        title: 'Consolidate final result',
+        agentId: 't3',
+        prompt: 'Consolidate into final answer.',
+        status: 'pending',
+        progress: 0,
+        dependsOn: [s1.id],
+      };
+      steps.push(s1, s2);
     }
 
     const safety = evaluateObjectiveSafety(text);
@@ -65,18 +423,40 @@ export class Orchestrator {
       objective: text,
       mode,
       requestedAgents: requested,
+      participants: activeRoster,
       cloneCount,
       steps,
       safety,
       requiresApproval: shouldRequireApproval(text, this.getSettings()) || !!options.requireApproval,
       notes: [
-        'T3 is an orchestration layer; it delegates to configured local CLI agents.',
+        'CEO T3 coordinates real local CLI agents (Codex, Claude Code, Antigravity) and shadow clones.',
         available.length ? `${available.length} original agent(s) currently available.` : 'No original agents currently available; tasks will fail until a CLI is installed/detected.',
       ],
     };
   }
 
-  _pickAgents(text, agents) {
+  _auditFocusFor(agentId, index) {
+    const base = this.registry.baseAgentId(agentId);
+    if (base === 'claude') return { role: 'Architecture & Risk Audit', title: 'Audit architecture, design & risks', detail: 'System architecture, design patterns, data flow, edge cases, and security/safety risks.' };
+    if (base === 'codex') return { role: 'Code & Test Audit', title: 'Audit code quality & test coverage', detail: 'Source modules, API contracts, bugs, build/test scripts, and verification gaps.' };
+    if (base === 'agy') return { role: 'UI & Runtime Audit', title: 'Audit UI, runtime & integrations', detail: 'Frontend UX, runtime processes, CLI integrations, and end-to-end user workflows.' };
+    return { role: `Audit Worker ${index + 1}`, title: `Audit slice ${index + 1}`, detail: 'Inspect codebase structure, constraints, and requirements.' };
+  }
+
+  _implRoleFor(agentId, index) {
+    const base = this.registry.baseAgentId(agentId);
+    if (base === 'codex') return 'Core logic & tests';
+    if (base === 'claude') return 'Architecture, backend & documentation';
+    if (base === 'agy') return 'UI, live experience & integration';
+    return `Implementation track ${index + 1}`;
+  }
+
+  _pickAgents(text, agents, mode) {
+    const available = agents.filter(a => this.registry.canAcceptWork(a));
+    if (mode === 'collaborative') {
+      if (available.length > 0) return available.map(a => a.id);
+      return agents.map(a => a.id).slice(0, 3);
+    }
     const t = text.toLowerCase();
     const picks = [];
     const has = (id) => agents.some(a => a.id === id);
@@ -84,7 +464,6 @@ export class Orchestrator {
     if (/(analy|plan|design|doc|explain|architect|research)/.test(t) && has('claude')) picks.push('claude');
     if (/(research|build|app|ui|prototype|browser|terminal)/.test(t) && has('agy')) picks.push('agy');
     if (picks.length === 0) {
-      // default to first available/known agent
       const idle = agents.find(a => this.registry.canAcceptWork(a));
       picks.push(idle?.id || agents[0]?.id || 'codex');
     }
@@ -108,120 +487,720 @@ export class Orchestrator {
   }
 
   async submitObjective({ objective, mode, agentIds, cloneCount = 0, requireApproval = false, workspace, autoRun = true, createdBy = 'user' }) {
-    const plan = this.planObjective(objective, { mode, agentIds, cloneCount, requireApproval });
+    const resolvedWorkspace = workspace || this.getSettings().workspaceRoot;
+    const spawnedCloneIds = [];
+    const originals = this.registry.list().filter(a => a.type === 'original');
+    const requestedForClones = Array.isArray(agentIds) && agentIds.length ? agentIds : this._pickAgents(objective, originals, mode);
+
+    // Pre-spawn requested shadow clones so they are directly scheduled into the execution plan!
+    const clampedClones = Math.max(0, Math.min(Number(cloneCount || 0), this.getSettings().maxClonesPerAgent));
+    if (clampedClones > 0) {
+      for (const agentId of requestedForClones) {
+        const baseId = this.registry.baseAgentId(agentId);
+        for (let i = 0; i < clampedClones; i++) {
+          try {
+            const clone = this.registry.createClone(baseId, { maxClonesPerAgent: this.getSettings().maxClonesPerAgent });
+            spawnedCloneIds.push(clone.id);
+            this.audit('t3', 'clone.created', 'agent', clone.id, { parentId: baseId });
+            emit('agent:update', clone);
+          } catch {}
+        }
+      }
+    }
+
+    const plan = this.planObjective(objective, { mode, agentIds, cloneCount: clampedClones, cloneIds: spawnedCloneIds, requireApproval });
+    plan.spawnedCloneIds = spawnedCloneIds;
+
+    // Recall relevant knowledge from Shared Second Brain
+    const relevantMemories = this.store.searchMemories(plan.objective, 6);
+    const memoryIds = relevantMemories.map(m => m.id);
+
+    const sessionId = uid('sess');
     const task = this.store.createTask({
       objective: plan.objective,
       status: plan.requiresApproval ? 'awaiting_approval' : 'planning',
       plan,
       created_by: createdBy,
       approved: !plan.requiresApproval,
-      workspace: workspace || this.getSettings().workspaceRoot,
+      workspace: resolvedWorkspace,
+      session_id: sessionId,
     });
-    this.audit('t3', 'task.created', 'task', task.id, { objective: plan.objective, mode: plan.mode, requiresApproval: plan.requiresApproval });
-    this.postMessage({ from_agent_id: 't3', to_agent_id: null, task_id: task.id, kind: 'system', content: `T3 created task plan (${plan.mode}) with ${plan.steps.length} step(s).`, metadata: { plan } });
 
-    // Optionally create clones for parallel fanout
-    if (cloneCount > 0) {
-      for (const agentId of (plan.requestedAgents || [])) {
-        for (let i = 0; i < cloneCount; i++) {
-          try {
-            const clone = this.registry.createClone(agentId, { maxClonesPerAgent: this.getSettings().maxClonesPerAgent });
-            this.audit('t3', 'clone.created', 'agent', clone.id, { parentId: agentId, taskId: task.id });
-            this.postMessage({ from_agent_id: 't3', to_agent_id: clone.id, task_id: task.id, kind: 'system', content: `Spawned shadow clone ${clone.name} for task.` });
-          } catch (e) {
-            // limit reached or invalid; record but don't fail whole task
-            this.postMessage({ from_agent_id: 't3', to_agent_id: agentId, task_id: task.id, kind: 'system', content: `Clone not created for ${agentId}: ${e.message}` });
-          }
-        }
-      }
+    const session = this.store.createSession({
+      id: sessionId,
+      task_id: task.id,
+      title: short(plan.objective, 88),
+      objective: plan.objective,
+      workspace: resolvedWorkspace,
+      mode: plan.mode,
+      status: plan.requiresApproval ? 'awaiting_approval' : 'planning',
+      participants: plan.participants || plan.requestedAgents || [],
+      plan,
+      memory_ids: memoryIds,
+    });
+
+    this.audit('t3', 'task.created', 'task', task.id, { objective: plan.objective, mode: plan.mode, sessionId, requiresApproval: plan.requiresApproval });
+    emit('session:update', session);
+    emit('task:update', task);
+
+    // Post user request & CEO T3 analysis into live team chat
+    this.postCollabMessage({
+      session_id: sessionId,
+      task_id: task.id,
+      channel: 'team',
+      from_agent_id: createdBy || 'user',
+      to_agent_id: 't3',
+      kind: 'user',
+      content: plan.objective,
+      metadata: { mode: plan.mode, workspace: resolvedWorkspace },
+    });
+
+    if (spawnedCloneIds.length > 0) {
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: task.id,
+        channel: 'team',
+        from_agent_id: 't3',
+        to_agent_id: null,
+        kind: 'system',
+        content: `Spawned ${spawnedCloneIds.length} shadow clone(s) for parallel work: ${spawnedCloneIds.join(', ')}.`,
+        metadata: { cloneIds: spawnedCloneIds },
+      });
+    }
+
+    const planSummary = [
+      `CEO T3 analyzed the objective and created a **${plan.mode}** execution plan with **${plan.steps.length} step(s)**.`,
+      `Team: ${(plan.participants || []).map(id => `@${id}`).join(', ') || 'auto'}.`,
+      relevantMemories.length ? `Recalled ${relevantMemories.length} relevant memory item(s) from Shared Second Brain.` : 'No prior matching memories found; new findings will be stored in Shared Second Brain.',
+      ...plan.steps.map((s, idx) => `${idx + 1}. [${s.phase || s.kind}] ${s.title || s.kind} -> @${s.agentId}${s.dependsOn?.length ? ` (after ${s.dependsOn.length} dep)` : ''}`),
+    ].join('\n');
+
+    this.postCollabMessage({
+      session_id: sessionId,
+      task_id: task.id,
+      channel: 'team',
+      from_agent_id: 't3',
+      to_agent_id: null,
+      kind: 'plan',
+      content: planSummary,
+      metadata: { plan, memoryIds },
+    });
+
+    if (plan.requiresApproval) {
+      const reasonText = plan.safety?.reasons?.length ? ` Reasons: ${plan.safety.reasons.join(' ')}` : '';
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: task.id,
+        channel: 'team',
+        from_agent_id: 't3',
+        to_agent_id: 'user',
+        kind: 'control',
+        content: `Execution paused awaiting human approval before running.${reasonText}`,
+        metadata: { requiresApproval: true, reasons: plan.safety?.reasons || [] },
+      });
+      emit('approval:requested', { sessionId, taskId: task.id, reasons: plan.safety?.reasons || [] });
     }
 
     if (autoRun && !plan.requiresApproval) {
-      // fire and forget; status tracked in DB/events
       this.runTask(task.id).catch(err => {
         this.store.updateTask(task.id, { status: 'failed', error_text: String(err.message || err), finished_at: now() });
-        this.postMessage({ from_agent_id: 't3', to_agent_id: null, task_id: task.id, kind: 'report', content: `Task failed: ${err.message}` });
+        this.store.updateSession(sessionId, { status: 'failed', error_text: String(err.message || err), finished_at: now() });
+        this.postCollabMessage({ session_id: sessionId, task_id: task.id, channel: 'team', from_agent_id: 't3', to_agent_id: null, kind: 'summary', content: `Task failed: ${err.message}` });
+        emit('session:update', this.store.getSession(sessionId));
       });
     }
-    return this.store.getTask(task.id);
+
+    return { ...this.store.getTask(task.id), session: this.store.getSession(sessionId) };
   }
 
-  async approveTask(taskId) {
+  async startCollabSession(opts) {
+    const taskWithSession = await this.submitObjective({
+      ...opts,
+      mode: opts.mode || 'collaborative',
+    });
+    return { session: taskWithSession.session, task: taskWithSession };
+  }
+
+  /**
+   * Approve a gated task and start it. With { wait: false } (HTTP/WS) it returns immediately
+   * and the run continues in the background; by default it resolves when the run finishes.
+   */
+  approveTask(taskId, { wait = true } = {}) {
     const task = this.store.getTask(taskId);
     if (!task) throw new Error('Task not found');
     if (task.status !== 'awaiting_approval') throw new Error(`Task is not awaiting approval (status: ${task.status})`);
     this.store.updateTask(taskId, { approved: true, status: 'planning' });
+    if (task.session_id) {
+      this.store.updateSession(task.session_id, { status: 'planning' });
+      this.postCollabMessage({
+        session_id: task.session_id,
+        task_id: taskId,
+        channel: 'team',
+        from_agent_id: 'user',
+        to_agent_id: 't3',
+        kind: 'control',
+        content: 'Plan approved by user. Resuming execution.',
+      });
+      emit('session:update', this.store.getSession(task.session_id));
+    } else {
+      this.postMessage({ from_agent_id: 'user', to_agent_id: 't3', task_id: taskId, kind: 'system', content: 'Task approved by user.' });
+    }
     this.audit('user', 'task.approved', 'task', taskId, {});
-    this.postMessage({ from_agent_id: 'user', to_agent_id: 't3', task_id: taskId, kind: 'system', content: 'Task approved by user.' });
-    await this.runTask(taskId);
+    const running = this.runTask(taskId).catch(err => {
+      console.error('[T3] run failed after approval:', err.message || err);
+      return this.store.getTask(taskId);
+    });
+    if (!wait) return this.store.getTask(taskId);
+    return running.then(() => this.store.getTask(taskId));
+  }
+
+  approveSession(sessionId, { wait = true } = {}) {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error('Session not found');
+    if (!session.task_id) throw new Error('Session has no linked task');
+    const out = this.approveTask(session.task_id, { wait });
+    if (!wait) return this.store.getSession(sessionId);
+    return out.then(() => this.store.getSession(sessionId));
+  }
+
+  /** Re-run a finished task as a fresh session with the same objective, mode, agents and workspace. */
+  async retryTask(taskId) {
+    const task = this.store.getTask(taskId);
+    if (!task) throw new Error('Task not found');
+    if (!FINISHED_STATUSES.has(task.status)) throw new Error(`Only finished tasks can be retried (status: ${task.status})`);
+    const plan = task.plan || {};
+    const out = await this.submitObjective({
+      objective: task.objective,
+      mode: plan.mode,
+      agentIds: (plan.requestedAgents || []).filter(id => this.store.getAgent(id)),
+      cloneCount: plan.cloneCount || 0,
+      workspace: task.workspace,
+      autoRun: true,
+      createdBy: 'user',
+    });
+    this.audit('user', 'task.retried', 'task', taskId, { newTaskId: out.id });
+    return out;
+  }
+
+  pauseSession(sessionId) {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error('Session not found');
+    const ctrl = this._getSessionCtrl(sessionId);
+    ctrl.paused = true;
+    const nextStatus = ['running', 'planning'].includes(session.status) ? 'paused' : session.status;
+    const updated = this.store.updateSession(sessionId, { paused: true, status: nextStatus });
+    if (session.task_id) this.store.updateTask(session.task_id, { paused: true });
+    this.audit('user', 'session.paused', 'session', sessionId, {});
+    this.postCollabMessage({
+      session_id: sessionId,
+      task_id: session.task_id,
+      channel: 'team',
+      from_agent_id: 'user',
+      to_agent_id: 't3',
+      kind: 'control',
+      content: 'Session paused by user. Queued and next-phase steps are held until resumed.',
+    });
+    emit('session:update', updated);
+    emit('control:state', { sessionId, paused: true, status: updated.status });
+    return updated;
+  }
+
+  resumeSession(sessionId) {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error('Session not found');
+    const ctrl = this._getSessionCtrl(sessionId);
+    ctrl.paused = false;
+    const waiters = ctrl.pauseWaiters.splice(0, ctrl.pauseWaiters.length);
+    for (const w of waiters) {
+      w.cleanup?.();
+      w.resolve();
+    }
+    const nextStatus = session.status === 'paused' ? 'running' : session.status;
+    const updated = this.store.updateSession(sessionId, { paused: false, status: nextStatus });
+    if (session.task_id) this.store.updateTask(session.task_id, { paused: false });
+    this.audit('user', 'session.resumed', 'session', sessionId, {});
+    this.postCollabMessage({
+      session_id: sessionId,
+      task_id: session.task_id,
+      channel: 'team',
+      from_agent_id: 'user',
+      to_agent_id: 't3',
+      kind: 'control',
+      content: 'Session resumed by user.',
+    });
+    emit('session:update', updated);
+    emit('control:state', { sessionId, paused: false, status: updated.status });
+    return updated;
+  }
+
+  stopSession(sessionId, reason = 'Stopped by user') {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error('Session not found');
+    if (FINISHED_STATUSES.has(session.status)) return session; // nothing running; keep the real outcome
+    const ctrl = this.sessionControllers.get(sessionId);
+    if (ctrl) {
+      ctrl.paused = false;
+      ctrl.controller.abort(new Error(reason));
+      const waiters = ctrl.pauseWaiters.splice(0, ctrl.pauseWaiters.length);
+      for (const w of waiters) {
+        w.cleanup?.();
+        w.reject(new Error(reason));
+      }
+    }
+    // Abort any individual active runs tied to this session
+    for (const [runId, meta] of [...this.activeRuns.entries()]) {
+      if (meta.sessionId === sessionId || (session.task_id && meta.taskId === session.task_id)) {
+        try { meta.controller.abort(new Error(reason)); } catch {}
+        this.activeRuns.delete(runId);
+      }
+    }
+    this.workspaceGuard.cleanupSession(sessionId);
+    this._cleanupSessionClones(sessionId, session.plan?.spawnedCloneIds);
+    const ts = now();
+    const updated = this.store.updateSession(sessionId, { status: 'cancelled', paused: false, finished_at: ts, error_text: reason });
+    if (session.task_id) {
+      this.store.updateTask(session.task_id, { status: 'cancelled', paused: false, finished_at: ts, error_text: reason });
+      emit('task:update', this.store.getTask(session.task_id));
+    }
+    this.audit('user', 'session.stopped', 'session', sessionId, { reason });
+    this.postCollabMessage({
+      session_id: sessionId,
+      task_id: session.task_id,
+      channel: 'team',
+      from_agent_id: 'user',
+      to_agent_id: 't3',
+      kind: 'control',
+      content: `Session stopped: ${reason}. All active agent processes terminated.`,
+    });
+    emit('session:update', updated);
+    emit('control:state', { sessionId, paused: false, status: 'cancelled' });
+    return updated;
+  }
+
+  cancelTask(taskId, reason = 'Task cancelled by user') {
+    const task = this.store.getTask(taskId);
+    if (!task) throw new Error('Task not found');
+    if (FINISHED_STATUSES.has(task.status)) return task;
+    if (task.session_id) {
+      this.stopSession(task.session_id, reason);
+      return this.store.getTask(taskId);
+    }
+    for (const [runId, meta] of [...this.activeRuns.entries()]) {
+      if (meta.taskId === taskId) {
+        try { meta.controller.abort(new Error(reason)); } catch {}
+        this.activeRuns.delete(runId);
+      }
+    }
+    this.store.updateTask(taskId, { status: 'cancelled', finished_at: now(), error_text: reason });
+    this.audit('user', 'task.cancelled', 'task', taskId, { reason });
+    this.postMessage({ from_agent_id: 'user', to_agent_id: 't3', task_id: taskId, kind: 'system', content: reason });
+    emit('task:update', this.store.getTask(taskId));
     return this.store.getTask(taskId);
+  }
+
+  stopAgentRun(agentId, reason = 'Agent stopped by user') {
+    let stopped = 0;
+    for (const [runId, meta] of [...this.activeRuns.entries()]) {
+      if (meta.agentId === agentId) {
+        try { meta.controller.abort(new Error(reason)); } catch {}
+        this.activeRuns.delete(runId);
+        stopped++;
+        if (meta.sessionId) {
+          this.postCollabMessage({
+            session_id: meta.sessionId,
+            task_id: meta.taskId,
+            channel: `agent:${agentId}`,
+            from_agent_id: 'user',
+            to_agent_id: agentId,
+            kind: 'control',
+            content: `Stopped active run for ${agentId}: ${reason}`,
+          });
+        }
+      }
+    }
+    // Aborted runs return the agent to idle as they finish (_agentRunFinished). If nothing is running
+    // but the agent still shows busy (stale state), reset it here.
+    const agent = this.store.getAgent(agentId);
+    if (agent && agent.status === 'busy' && !this._agentRunCounts.get(agentId)) {
+      this.store.updateAgentStatus(agentId, 'idle', { current_task: null, progress: 0 });
+      emit('agent:update', this.store.getAgent(agentId));
+    }
+    this.audit('user', 'agent.stopped', 'agent', agentId, { stopped, reason });
+    return { agentId, stopped };
+  }
+
+  async redirectSession(sessionId, instruction, targetAgentId = null) {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error('Session not found');
+    const text = String(instruction || '').trim();
+    if (!text) throw new Error('Redirect instruction is required');
+
+    const ctrl = this._getSessionCtrl(sessionId);
+    ctrl.redirects.push(text);
+
+    this.audit('user', 'session.redirected', 'session', sessionId, { targetAgentId, instruction: short(text, 200) });
+    this.postCollabMessage({
+      session_id: sessionId,
+      task_id: session.task_id,
+      channel: targetAgentId ? `agent:${targetAgentId}` : 'team',
+      from_agent_id: 'user',
+      to_agent_id: targetAgentId || 't3',
+      kind: 'control',
+      content: `Redirect directive${targetAgentId ? ` for @${targetAgentId}` : ''}: ${text}`,
+      metadata: { redirect: true, targetAgentId },
+    });
+    if (targetAgentId) {
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: session.task_id,
+        channel: 'team',
+        from_agent_id: 't3',
+        to_agent_id: targetAgentId,
+        kind: 'assignment',
+        content: `CEO T3 redirecting @${targetAgentId}: ${text}`,
+        metadata: { redirect: true },
+      });
+    }
+
+    // If targeting a specific agent, execute a direct follow-up turn immediately (in background)
+    if (targetAgentId && targetAgentId !== 't3' && targetAgentId !== 'team') {
+      this._dispatchDirectTurn(session, targetAgentId, text, { channel: `agent:${targetAgentId}`, role: 'Redirected Task' }).catch(() => {});
+    }
+
+    return { ok: true, sessionId, targetAgentId, redirects: ctrl.redirects };
+  }
+
+  async sendChatMessage(sessionId, { channel = 'team', toAgentId = null, content }) {
+    const session = this.store.getSession(sessionId);
+    if (!session) throw new Error('Session not found');
+    const text = String(content || '').trim();
+    if (!text) throw new Error('Message content is required');
+
+    const allAgents = this.registry.list();
+    const mention = resolveTargetMention(text, allAgents);
+    let target = toAgentId || mention.targetId;
+    if (!target && channel.startsWith('agent:')) {
+      target = channel.slice('agent:'.length);
+    }
+
+    const msg = this.postCollabMessage({
+      session_id: sessionId,
+      task_id: session.task_id,
+      channel,
+      from_agent_id: 'user',
+      to_agent_id: target || 't3',
+      kind: 'user',
+      content: text,
+      metadata: { interactive: true },
+    });
+
+    // If directed to a specific CLI agent (or clone), run a live interactive CLI turn!
+    if (target && target !== 't3' && target !== 'team') {
+      const agent = this.store.getAgent(target);
+      if (agent) {
+        const promptBody = mention.targetId ? mention.body : text;
+        this._dispatchDirectTurn(session, agent.id, promptBody, { channel, role: 'Direct Chat Response' }).catch(() => {});
+        return { message: msg, dispatchedTo: agent.id };
+      }
+    }
+
+    // Otherwise directed to CEO T3 / #team
+    const isActive = ['running', 'planning', 'paused'].includes(session.status);
+    if (isActive) {
+      // Live mid-flight redirect to the active team!
+      const ctrl = this._getSessionCtrl(sessionId);
+      ctrl.redirects.push(text);
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: session.task_id,
+        channel: 'team',
+        from_agent_id: 't3',
+        to_agent_id: null,
+        kind: 'decision',
+        content: `CEO T3 received your live instruction and injected it into active team context: "${short(text, 240)}"`,
+      });
+      return { message: msg, dispatchedTo: 't3', redirected: true };
+    }
+
+    // Session is finished or idle: CEO T3 picks the best participant to handle this follow-up!
+    const participants = (session.participants || []).map(id => this.store.getAgent(id)).filter(Boolean);
+    const chosen = participants.find(a => this.registry.canAcceptWork(a)) || this.registry.list().find(a => a.type === 'original' && this.registry.canAcceptWork(a));
+    if (chosen) {
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: session.task_id,
+        channel: 'team',
+        from_agent_id: 't3',
+        to_agent_id: chosen.id,
+        kind: 'assignment',
+        content: `CEO T3 routing follow-up request to @${chosen.id}: ${short(text, 240)}`,
+      });
+      this._dispatchDirectTurn(session, chosen.id, text, { channel: 'team', role: 'Follow-up Turn' }).catch(() => {});
+      return { message: msg, dispatchedTo: chosen.id };
+    }
+
+    this.postCollabMessage({
+      session_id: sessionId,
+      task_id: session.task_id,
+      channel: 'team',
+      from_agent_id: 't3',
+      to_agent_id: 'user',
+      kind: 'system',
+      content: 'CEO T3 noted your message, but no local agent CLI is currently available/idle to execute it.',
+    });
+    return { message: msg, dispatchedTo: null };
+  }
+
+  async _dispatchDirectTurn(session, agentId, promptText, { channel = 'team', role = 'Direct Response', fromAgentId = 'user', kind = 'output' } = {}) {
+    const task = session.task_id ? this.store.getTask(session.task_id) : null;
+    const step = {
+      id: uid('step'),
+      kind: 'direct',
+      phase: 'chat',
+      role,
+      title: `${role} (${agentId})`,
+      agentId,
+      writeCapable: true,
+      isolate: false,
+      prompt: promptText,
+      status: 'running',
+      progress: 10,
+      dependsOn: [],
+    };
+    const result = await this._executeStep(
+      task || { id: session.task_id || uid('task'), objective: session.objective, workspace: session.workspace, session_id: session.id },
+      step,
+      new Map(),
+      { sessionId: session.id, responseChannel: channel, responseKind: kind, replyTo: fromAgentId, allowFollowUps: false }
+    );
+    return result;
   }
 
   async runTask(taskId) {
     const task = this.store.getTask(taskId);
     if (!task) throw new Error('Task not found');
     if (task.status === 'running') return task;
-    this.store.updateTask(taskId, { status: 'running', started_at: now(), error_text: null });
+
+    const sessionId = task.session_id || null;
+    const ctrl = sessionId ? this._getSessionCtrl(sessionId) : { controller: new AbortController(), paused: false, pauseWaiters: [], redirects: [], followUpCount: 0 };
+    if (ctrl.controller.signal.aborted) {
+      ctrl.controller = new AbortController();
+    }
+
+    const initialPaused = !!ctrl.paused;
+    this.store.updateTask(taskId, { status: 'running', started_at: now(), error_text: null, paused: initialPaused });
+    if (sessionId) {
+      this.store.updateSession(sessionId, { status: initialPaused ? 'paused' : 'running', error_text: null, paused: initialPaused });
+      emit('session:update', this.store.getSession(sessionId));
+    }
     emit('task:update', this.store.getTask(taskId));
-    this.postMessage({ from_agent_id: 't3', to_agent_id: null, task_id: taskId, kind: 'system', content: 'T3 started task execution.' });
+
+    if (sessionId) {
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: taskId,
+        channel: 'team',
+        from_agent_id: 't3',
+        to_agent_id: null,
+        kind: 'system',
+        content: 'CEO T3 started multi-agent execution.',
+      });
+    } else {
+      this.postMessage({ from_agent_id: 't3', to_agent_id: null, task_id: taskId, kind: 'system', content: 'T3 started task execution.' });
+    }
 
     const plan = task.plan || {};
     const steps = Array.isArray(plan.steps) ? plan.steps.map(s => ({ ...s })) : [];
     const outputs = new Map(); // stepId -> output
-    const byId = new Map(steps.map(s => [s.id, s]));
+    const allConflicts = [];
 
     try {
-      // Execute steps respecting dependencies; run independent execute steps in parallel.
       const pending = new Set(steps.map(s => s.id));
       while (pending.size > 0) {
+        if (ctrl.controller.signal.aborted) throw new Error('Cancelled by user');
+        if (sessionId) await this._waitIfPaused(sessionId, ctrl.controller.signal);
+
         const ready = steps.filter(s => pending.has(s.id) && (s.dependsOn || []).every(d => !pending.has(d) && outputs.has(d)));
         if (ready.length === 0) {
-          // circular or blocked
           const blocked = steps.filter(s => pending.has(s.id)).map(s => s.id);
           throw new Error(`Plan blocked (possible dependency cycle): ${blocked.join(', ')}`);
         }
-        // split into consolidate and executable
+
         const execSteps = ready.filter(s => s.kind !== 'consolidate');
         const consolidateSteps = ready.filter(s => s.kind === 'consolidate');
 
         if (execSteps.length > 0) {
           await Promise.all(execSteps.map(async (step) => {
-            const result = await this._executeStep(task, step, outputs);
+            if (ctrl.controller.signal.aborted) {
+              step.status = 'cancelled';
+              pending.delete(step.id);
+              return;
+            }
+            if (sessionId) await this._waitIfPaused(sessionId, ctrl.controller.signal);
+
+            const deps = (step.dependsOn || []).map(d => steps.find(s => s.id === d)).filter(Boolean);
+            if (deps.length && deps.every(d => FAILED_STEP_STATUSES.has(d.status))) {
+              const result = { ok: false, status: 'skipped', error: 'Skipped: every prerequisite step failed', agentId: step.agentId };
+              outputs.set(step.id, result);
+              Object.assign(step, { status: 'skipped', progress: 100, finishedAt: now(), result: { ok: false, status: 'skipped', agentId: step.agentId, error: result.error } });
+              pending.delete(step.id);
+              this._persistPlanProgress(taskId, sessionId, plan, steps);
+              emit('step:update', { sessionId, taskId, step });
+              return;
+            }
+
+            step.status = 'running';
+            step.progress = 10;
+            step.startedAt = now();
+            this._persistPlanProgress(taskId, sessionId, plan, steps);
+            emit('step:update', { sessionId, taskId, step });
+
+            let result = await this._executeStep(task, step, outputs, { sessionId, signal: ctrl.controller.signal, allowFollowUps: true });
+
+            // Automatic CEO T3 failover if an agent is missing/offline and another available original exists
+            if (!result.ok && result.status === 'missing' && !ctrl.controller.signal.aborted) {
+              const fallback = this.registry.list().find(a => a.type === 'original' && a.id !== step.agentId && this.registry.canAcceptWork(a));
+              if (fallback) {
+                if (sessionId) {
+                  this.postCollabMessage({
+                    session_id: sessionId,
+                    task_id: taskId,
+                    channel: 'team',
+                    from_agent_id: 't3',
+                    to_agent_id: fallback.id,
+                    kind: 'conflict',
+                    content: `Agent @${step.agentId} is unavailable (${result.error}). CEO T3 reassigning step "${step.title || step.kind}" to @${fallback.id}.`,
+                  });
+                }
+                step.reassignedFrom = step.agentId;
+                step.agentId = fallback.id;
+                result = await this._executeStep(task, step, outputs, { sessionId, signal: ctrl.controller.signal, allowFollowUps: true });
+              }
+            }
+
+            if (result.conflicts?.length) allConflicts.push(...result.conflicts);
             outputs.set(step.id, result);
-            step.status = result.ok ? 'completed' : 'failed';
-            step.result = result;
+            step.status = result.status === 'cancelled' ? 'cancelled' : (result.ok ? 'completed' : 'failed');
+            step.progress = 100;
+            step.finishedAt = now();
+            step.result = {
+              ok: result.ok,
+              status: result.status,
+              agentId: result.agentId,
+              agentName: result.agentName,
+              runId: result.runId,
+              exitCode: result.exitCode,
+              error: result.error,
+              changesCount: (result.changes || []).length,
+              testResults: result.directives?.testResults || [],
+            };
             pending.delete(step.id);
+            this._persistPlanProgress(taskId, sessionId, plan, steps);
+            emit('step:update', { sessionId, taskId, step });
           }));
         }
+
         for (const step of consolidateSteps) {
-          const result = this._consolidate(task, steps, outputs);
+          if (ctrl.controller.signal.aborted) {
+            step.status = 'cancelled';
+            pending.delete(step.id);
+            continue;
+          }
+          if (sessionId) await this._waitIfPaused(sessionId, ctrl.controller.signal);
+
+          step.status = 'running';
+          step.progress = 50;
+          this._persistPlanProgress(taskId, sessionId, plan, steps);
+          emit('step:update', { sessionId, taskId, step });
+
+          const result = this._consolidate(task, steps, outputs, allConflicts);
           outputs.set(step.id, result);
           step.status = 'completed';
-          step.result = result;
+          step.progress = 100;
+          step.finishedAt = now();
+          step.result = { ok: result.ok, status: result.status, agentId: 't3', agentName: 'CEO T3' };
           pending.delete(step.id);
+          this._persistPlanProgress(taskId, sessionId, plan, steps);
+          emit('step:update', { sessionId, taskId, step });
         }
-        // persist plan progress
-        this.store.updateTask(taskId, { plan: { ...plan, steps } });
-        emit('task:update', this.store.getTask(taskId));
+      }
+
+      if (ctrl.controller.signal.aborted) {
+        return this.store.getTask(taskId);
       }
 
       const final = this._finalOutput(steps, outputs);
-      this.store.updateTask(taskId, { status: 'completed', result_text: final, finished_at: now(), plan: { ...plan, steps } });
-      this._storeTaskMemory(task, final, steps).catch(() => {});
-      this.postMessage({ from_agent_id: 't3', to_agent_id: null, task_id: taskId, kind: 'report', content: `Task completed.\n\n${short(final, 1200)}` });
-      this.audit('t3', 'task.completed', 'task', taskId, { steps: steps.length });
+      const ts = now();
+      const workSteps = steps.filter(s => s.kind !== 'consolidate');
+      const badSteps = workSteps.filter(s => FAILED_STEP_STATUSES.has(s.status));
+      const finalStatus = workSteps.length && badSteps.length === workSteps.length ? 'failed' : 'completed';
+      const warning = badSteps.length ? `${badSteps.length} of ${workSteps.length} step(s) did not succeed.` : null;
+      this.store.updateTask(taskId, { status: finalStatus, result_text: final, error_text: warning, finished_at: ts, plan: { ...plan, steps } });
+      if (sessionId) {
+        this.store.updateSession(sessionId, { status: finalStatus, summary_text: final, error_text: warning, finished_at: ts, paused: false, plan: { ...plan, steps } });
+        this.postCollabMessage({
+          session_id: sessionId,
+          task_id: taskId,
+          channel: 'team',
+          from_agent_id: 't3',
+          to_agent_id: null,
+          kind: 'summary',
+          content: final,
+          metadata: { conflicts: allConflicts.length },
+        });
+        emit('session:update', this.store.getSession(sessionId));
+      } else {
+        this.postMessage({ from_agent_id: 't3', to_agent_id: null, task_id: taskId, kind: 'report', content: `Task completed.\n\n${short(final, 1200)}` });
+      }
+      if (finalStatus === 'completed') this._storeTaskMemory(task, final, steps).catch(() => {});
+      this.audit('t3', `task.${finalStatus}`, 'task', taskId, { steps: steps.length, failedSteps: badSteps.length, sessionId });
       emit('task:update', this.store.getTask(taskId));
       return this.store.getTask(taskId);
     } catch (err) {
-      this.store.updateTask(taskId, { status: 'failed', error_text: String(err.message || err), finished_at: now(), plan: { ...plan, steps } });
-      this.postMessage({ from_agent_id: 't3', to_agent_id: null, task_id: taskId, kind: 'report', content: `Task failed: ${err.message}` });
-      this.audit('t3', 'task.failed', 'task', taskId, { error: String(err.message || err) });
+      const isCancelled = ctrl.controller.signal.aborted || /cancel/i.test(String(err?.message || ''));
+      const status = isCancelled ? 'cancelled' : 'failed';
+      const ts = now();
+      this.store.updateTask(taskId, { status, error_text: String(err.message || err), finished_at: ts, plan: { ...plan, steps } });
+      if (sessionId) {
+        this.store.updateSession(sessionId, { status, error_text: String(err.message || err), finished_at: ts, paused: false, plan: { ...plan, steps } });
+        if (!isCancelled) {
+          this.postCollabMessage({
+            session_id: sessionId,
+            task_id: taskId,
+            channel: 'team',
+            from_agent_id: 't3',
+            to_agent_id: null,
+            kind: 'summary',
+            content: `Task failed: ${err.message}`,
+          });
+        }
+        emit('session:update', this.store.getSession(sessionId));
+      } else if (!isCancelled) {
+        this.postMessage({ from_agent_id: 't3', to_agent_id: null, task_id: taskId, kind: 'report', content: `Task failed: ${err.message}` });
+      }
+      this.audit('t3', `task.${status}`, 'task', taskId, { error: String(err.message || err) });
       emit('task:update', this.store.getTask(taskId));
       return this.store.getTask(taskId);
+    } finally {
+      if (sessionId) {
+        this.workspaceGuard.cleanupSession(sessionId);
+        this._cleanupSessionClones(sessionId, plan.spawnedCloneIds);
+      }
     }
   }
 
-  async _executeStep(task, step, outputs) {
+  _persistPlanProgress(taskId, sessionId, plan, steps) {
+    const nextPlan = { ...plan, steps };
+    this.store.updateTask(taskId, { plan: nextPlan });
+    emit('task:update', this.store.getTask(taskId));
+    if (sessionId) {
+      this.store.updateSession(sessionId, { plan: nextPlan });
+      emit('session:update', this.store.getSession(sessionId));
+    }
+  }
+
+  async _executeStep(task, step, outputs, opts = {}) {
+    const sessionId = opts.sessionId ?? task.session_id ?? null;
     const agent = this.store.getAgent(step.agentId);
     if (!agent) {
       return { ok: false, status: 'missing_agent', error: `Agent not found: ${step.agentId}`, agentId: step.agentId };
@@ -231,90 +1210,551 @@ export class Orchestrator {
       return { ok: false, status: 'no_adapter', error: `No adapter for agent ${agent.id}`, agentId: agent.id };
     }
 
-    // include dependency context for review steps
-    let prompt = step.prompt;
-    if (step.dependsOn?.length) {
-      const depText = step.dependsOn.map(id => {
-        const o = outputs.get(id); return `--- Dependency ${id} (${o?.agentName || o?.agentId || 'unknown'}) ---\n${short(o?.output || o?.error || '(no output)', 6000)}`;
-      }).join('\n\n');
-      prompt += `\n\nPrevious outputs:\n${depText}`;
+    const ctrl = sessionId ? this._getSessionCtrl(sessionId) : null;
+    const runController = new AbortController();
+    const onParentAbort = () => runController.abort(opts.signal?.reason || new Error('Cancelled'));
+    if (opts.signal) {
+      if (opts.signal.aborted) onParentAbort();
+      else opts.signal.addEventListener('abort', onParentAbort, { once: true });
     }
 
-    this.postMessage({ from_agent_id: 't3', to_agent_id: agent.id, task_id: task.id, kind: 'handoff', content: `Assigned step ${step.id} (${step.kind}) to ${agent.name}.`, metadata: { stepId: step.id } });
-    this.store.updateAgentStatus(agent.id, 'busy');
-    emit('agent:update', this.store.getAgent(agent.id));
+    // Acquire concurrency slot
+    try {
+      await this._acquireSlot(runController.signal);
+    } catch (e) {
+      opts.signal?.removeEventListener('abort', onParentAbort);
+      return { ok: false, status: 'cancelled', error: e.message, agentId: agent.id, agentName: agent.name };
+    }
+    let slotHeld = true;
+    const releaseSlot = () => { if (slotHeld) { slotHeld = false; this._releaseSlot(); } };
 
-    const run = this.store.createRun({ task_id: task.id, agent_id: agent.id, status: 'running', prompt: short(prompt, 8000), started_at: now() });
-    this.audit('t3', 'run.started', 'task_run', run.id, { taskId: task.id, agentId: agent.id });
+    const workspace = task.workspace || this.getSettings().workspaceRoot;
+    const shouldIsolate = !!step.isolate && !!step.writeCapable;
+    const isolation = this.workspaceGuard.prepareIsolation({
+      workspace,
+      sessionId: sessionId || task.id,
+      agentId: agent.id,
+      stepId: step.id,
+      isolate: shouldIsolate,
+      track: !!step.writeCapable,
+    });
+
+    // Gather live collaboration context (Shared Second Brain + Team Chat + Dependencies + Redirects)
+    const sharedMemories = this.store.searchMemories(`${task.objective} ${step.title || ''}`, 6);
+    const recentMessages = sessionId ? this.store.listCollabMessages({ session_id: sessionId, channel: 'team', limit: 20 }) : [];
+    const teamRoster = this.registry.list().filter(a => a.status !== 'offline');
+    const depOutputs = (step.dependsOn || []).map(id => {
+      const o = outputs.get(id);
+      return o ? { label: id, agentId: o.agentId, agentName: o.agentName, ok: o.ok, output: o.output, error: o.error } : null;
+    }).filter(Boolean);
+
+    const prompt = sessionId
+      ? buildCollaborationPrompt({
+          agent,
+          objective: task.objective,
+          phase: step.phase || step.kind,
+          role: step.role || step.kind,
+          stepPrompt: step.prompt,
+          teamRoster,
+          sharedMemories,
+          recentMessages,
+          dependencyOutputs: depOutputs,
+          humanRedirects: ctrl?.redirects || [],
+          workspace: isolation.cwd,
+          isolated: isolation.isolated,
+        })
+      : this._legacyPrompt(step, outputs);
+
+    const assignText = `Assigned [${step.phase || step.kind}] "${step.title || step.kind}" to @${agent.id}${isolation.isolated ? ' (isolated worktree)' : ''}.`;
+    if (sessionId) {
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: task.id,
+        channel: 'team',
+        from_agent_id: 't3',
+        to_agent_id: agent.id,
+        kind: 'assignment',
+        content: assignText,
+        metadata: { stepId: step.id, phase: step.phase, isolated: isolation.isolated },
+      });
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: task.id,
+        channel: `agent:${agent.id}`,
+        from_agent_id: 't3',
+        to_agent_id: agent.id,
+        kind: 'assignment',
+        content: `${assignText}\n\n${short(step.prompt, 800)}`,
+        metadata: { stepId: step.id },
+        mirrorToBus: false,
+      });
+    } else {
+      this.postMessage({ from_agent_id: 't3', to_agent_id: agent.id, task_id: task.id, kind: 'handoff', content: assignText, metadata: { stepId: step.id } });
+    }
+
+    this._agentRunStarted(agent.id, short(step.title || task.objective, 120));
+    let agentRunOpen = true;
+    const finishAgentRun = (opts2) => { if (agentRunOpen) { agentRunOpen = false; this._agentRunFinished(agent.id, opts2); } };
+
+    const run = this.store.createRun({
+      task_id: task.id,
+      session_id: sessionId,
+      step_id: step.id,
+      agent_id: agent.id,
+      role: step.role || step.kind,
+      phase: step.phase || step.kind,
+      status: 'running',
+      progress: 15,
+      cwd: isolation.cwd,
+      worktree_path: isolation.worktreePath,
+      prompt: short(prompt, 8000),
+      started_at: now(),
+    });
+    this.audit('t3', 'run.started', 'task_run', run.id, { taskId: task.id, sessionId, agentId: agent.id, isolated: isolation.isolated });
+    emit('run:started', { run, sessionId, taskId: task.id, agentId: agent.id, stepId: step.id });
+
+    const runMeta = { controller: runController, agentId: agent.id, taskId: task.id, sessionId, child: null };
+    this.activeRuns.set(run.id, runMeta);
+
+    let seq = 0;
+    let streamedChars = 0;
+    const streamChunk = (stream, chunk) => {
+      if (!chunk) return;
+      seq++;
+      streamedChars += chunk.length;
+      const estProgress = Math.min(92, 20 + Math.floor(Math.log10(streamedChars + 10) * 22));
+      const logEntry = this.store.appendRunLog({
+        run_id: run.id,
+        task_id: task.id,
+        session_id: sessionId,
+        agent_id: agent.id,
+        stream,
+        chunk: short(chunk, 4000),
+        seq,
+      });
+      emit('run:output', { ...logEntry, progress: estProgress, stepId: step.id });
+      if (seq % 4 === 1 && agentRunOpen) {
+        this.store.updateAgentStatus(agent.id, 'busy', { progress: estProgress });
+        emit('agent:update', this.store.getAgent(agent.id));
+      }
+    };
+
+    // Serialize non-isolated write steps safely across the same workspace
+    const invokeCli = async () => adapter.runPrompt(prompt, {
+      cwd: isolation.cwd,
+      timeoutMs: this.getSettings().taskTimeoutMs,
+      model: agent.model || undefined,
+      permission: step.writeCapable && this.getSettings().agentWriteAccess !== false ? 'write' : 'read',
+      signal: runController.signal,
+      onSpawn: (child) => {
+        runMeta.child = child;
+        streamChunk('system', `[spawned pid=${child.pid || '?'} cwd=${isolation.cwd}${isolation.isolated ? ' (worktree)' : ''}]\n`);
+      },
+      onStdout: (chunk) => streamChunk('stdout', chunk),
+      onStderr: (chunk) => streamChunk('stderr', chunk),
+    });
+
+    const runAndCollect = async () => {
+      // Snapshot after acquiring the write lock, so earlier writers' changes are not attributed to this step.
+      if (!isolation.isolated && isolation.snapshot) isolation.snapshot = snapshotDirectory(isolation.cwd);
+      const res = await invokeCli();
+      const fin = await this.workspaceGuard.finalizeIsolation({
+        workspace,
+        isolation,
+        sessionId: sessionId || task.id,
+        agentId: agent.id,
+        applyChanges: res.ok && !runController.signal.aborted,
+      });
+      return { result: res, ...fin };
+    };
 
     try {
-      const result = await adapter.runPrompt(prompt, {
-        cwd: task.workspace || this.getSettings().workspaceRoot,
-        timeoutMs: this.getSettings().taskTimeoutMs,
-        model: agent.model || undefined,
-      });
-      this.store.updateRun(run.id, {
-        status: result.ok ? 'completed' : 'failed',
-        output_text: short(result.output || result.stdout || '', 20000),
+      const { result, changes, conflicts } = (!isolation.isolated && step.writeCapable)
+        ? await this.workspaceGuard.withWriteLock(workspace, runAndCollect)
+        : await runAndCollect();
+
+      // Record & broadcast live workspace diffs/previews
+      const persistedChanges = [];
+      for (const ch of changes) {
+        const rec = this.store.recordWorkspaceChange({
+          session_id: sessionId,
+          task_id: task.id,
+          agent_id: agent.id,
+          run_id: run.id,
+          file_path: ch.file_path,
+          change_type: ch.change_type,
+          diff_text: ch.diff_text,
+          preview_text: ch.preview_text,
+        });
+        persistedChanges.push(rec);
+        emit('workspace:change', rec);
+      }
+
+      // Surface merge conflicts to CEO T3 & team chat
+      if (conflicts.length > 0 && sessionId) {
+        for (const c of conflicts) {
+          this.postCollabMessage({
+            session_id: sessionId,
+            task_id: task.id,
+            channel: 'team',
+            from_agent_id: 't3',
+            to_agent_id: null,
+            kind: 'conflict',
+            content: `File conflict detected on \`${c.file_path}\` (${c.agents.join(' vs ')}). CEO T3 preserved primary version and logged conflicting diff for review.`,
+            metadata: { conflict: c },
+          });
+        }
+      }
+
+      const finalRunStatus = result.status === 'cancelled' ? 'cancelled' : (result.ok ? 'completed' : 'failed');
+      const updatedRun = this.store.updateRun(run.id, {
+        status: finalRunStatus,
+        output_text: short(result.output || result.stdout || '', 24000),
         error_text: result.error || null,
         exit_code: result.exitCode ?? null,
+        progress: 100,
         finished_at: now(),
       });
-      this.store.updateAgentStatus(agent.id, result.status === 'missing' ? 'offline' : 'idle', { last_seen_at: now() });
-      emit('agent:update', this.store.getAgent(agent.id));
+      finishAgentRun({ offline: result.status === 'missing' });
+      emit('run:completed', { run: updatedRun, sessionId, taskId: task.id, agentId: agent.id, stepId: step.id, changes: persistedChanges });
 
-      const content = result.ok
-        ? `Step ${step.id} completed by ${agent.name}.\n\n${short(result.output || '(no output)', 1500)}`
-        : `Step ${step.id} failed by ${agent.name}: ${result.error || 'unknown error'}`;
-      this.postMessage({ from_agent_id: agent.id, to_agent_id: 't3', task_id: task.id, kind: 'report', content, metadata: { stepId: step.id, ok: result.ok, exitCode: result.exitCode } });
+      const outText = result.output || result.stdout || '';
+      const directives = parseAgentDirectives(outText);
+      const responseKind = opts.responseKind || (step.kind === 'review' || step.kind === 'test' ? 'review' : 'output');
+      const responseChannel = opts.responseChannel || 'team';
 
-      // write a memory record for meaningful output
-      if (result.ok && (result.output || '').trim().length > 40) {
-        this._safeCreateMemory({
-          category: 'agent_discoveries',
-          title: `${agent.name}: ${short(task.objective, 80)}`,
-          content: sanitizeForMemory(short(result.output, 4000)),
-          tags: [agent.id, agent.type, 'task-output'],
-          project: null,
-          source_type: 'agent',
-          source_id: agent.id,
-          confidence: 0.7,
+      const msgBody = result.ok
+        ? (outText ? short(outText, 3000) : `Completed [${step.phase || step.kind}] with exit code 0.`)
+        : `[${result.status || 'failed'}] ${result.error || 'Unknown error'}`;
+
+      if (sessionId) {
+        this.postCollabMessage({
+          session_id: sessionId,
+          task_id: task.id,
+          channel: responseChannel,
+          from_agent_id: agent.id,
+          to_agent_id: opts.replyTo || 't3',
+          kind: responseKind,
+          content: msgBody,
+          metadata: {
+            stepId: step.id,
+            runId: run.id,
+            ok: result.ok,
+            exitCode: result.exitCode,
+            phase: step.phase,
+            changesCount: persistedChanges.length,
+            testResults: directives.testResults,
+          },
+        });
+        if (responseChannel === 'team') {
+          this.postCollabMessage({
+            session_id: sessionId,
+            task_id: task.id,
+            channel: `agent:${agent.id}`,
+            from_agent_id: agent.id,
+            to_agent_id: 't3',
+            kind: responseKind,
+            content: msgBody,
+            metadata: { stepId: step.id, runId: run.id, ok: result.ok },
+            mirrorToBus: false,
+          });
+        }
+      } else {
+        this.postMessage({
+          from_agent_id: agent.id,
+          to_agent_id: 't3',
+          task_id: task.id,
+          kind: 'report',
+          content: result.ok ? `Step ${step.id} completed by ${agent.name}.\n\n${short(outText || '(no output)', 1500)}` : `Step ${step.id} failed by ${agent.name}: ${result.error || 'unknown error'}`,
+          metadata: { stepId: step.id, ok: result.ok, exitCode: result.exitCode },
         });
       }
 
-      return { ok: result.ok, status: result.status, output: result.output || result.stdout || '', error: result.error || null, agentId: agent.id, agentName: agent.name, runId: run.id, exitCode: result.exitCode ?? null };
+      // Free the concurrency slot before follow-ups: a nested Q&A/delegation turn needs a slot of its
+      // own, and holding ours while waiting on it deadlocks once every slot does the same.
+      releaseSlot();
+
+      // Process structured agent directives (Shared Brain writes, findings, decisions, Q&A, delegations!)
+      if (result.ok) {
+        await this._handleDirectives({ task, sessionId, agent, directives, outputs, allowFollowUps: !!opts.allowFollowUps, signal: opts.signal });
+      }
+
+      // Persist meaningful agent discovery to Shared Second Brain
+      if (result.ok && outText.trim().length > 40) {
+        const mem = this._safeCreateMemory({
+          category: 'agent_discoveries',
+          title: `${agent.name}: ${short(task.objective, 80)}`,
+          content: sanitizeForMemory(short(outText, 4000)),
+          tags: [agent.id, agent.type, step.phase || 'task-output'],
+          project: null,
+          source_type: 'agent',
+          source_id: agent.id,
+          confidence: 0.75,
+        });
+        if (mem) emit('memory:created', { memory: mem, sessionId, agentId: agent.id });
+      }
+
+      return {
+        ok: result.ok,
+        status: result.status,
+        output: outText,
+        error: result.error || null,
+        agentId: agent.id,
+        agentName: agent.name,
+        runId: run.id,
+        exitCode: result.exitCode ?? null,
+        changes: persistedChanges,
+        conflicts,
+        directives,
+      };
     } catch (err) {
-      this.store.updateRun(run.id, { status: 'failed', error_text: String(err.message || err), finished_at: now() });
-      this.store.updateAgentStatus(agent.id, 'idle');
-      emit('agent:update', this.store.getAgent(agent.id));
-      this.postMessage({ from_agent_id: agent.id, to_agent_id: 't3', task_id: task.id, kind: 'report', content: `Step ${step.id} error: ${err.message}` });
+      if (isolation.isolated && isolation.worktreePath) this.workspaceGuard.cleanupWorktree(isolation.worktreePath);
+      this.store.updateRun(run.id, { status: 'failed', error_text: String(err.message || err), finished_at: now(), progress: 100 });
+      if (sessionId) {
+        this.postCollabMessage({
+          session_id: sessionId,
+          task_id: task.id,
+          channel: 'team',
+          from_agent_id: agent.id,
+          to_agent_id: 't3',
+          kind: 'output',
+          content: `Step error: ${err.message}`,
+          metadata: { stepId: step.id, runId: run.id, ok: false },
+        });
+      } else {
+        this.postMessage({ from_agent_id: agent.id, to_agent_id: 't3', task_id: task.id, kind: 'report', content: `Step ${step.id} error: ${err.message}` });
+      }
       return { ok: false, status: 'error', error: String(err.message || err), agentId: agent.id, agentName: agent.name, runId: run.id };
+    } finally {
+      finishAgentRun();
+      this.activeRuns.delete(run.id);
+      opts.signal?.removeEventListener('abort', onParentAbort);
+      releaseSlot();
     }
   }
 
-  _consolidate(task, steps, outputs) {
+  async _handleDirectives({ task, sessionId, agent, directives, outputs, allowFollowUps, signal }) {
+    if (!directives) return;
+
+    for (const f of directives.findings.slice(0, 5)) {
+      if (sessionId) {
+        this.postCollabMessage({
+          session_id: sessionId,
+          task_id: task.id,
+          channel: 'team',
+          from_agent_id: agent.id,
+          to_agent_id: null,
+          kind: 'finding',
+          content: `[${f.category}] ${f.content}`,
+          metadata: { category: f.category },
+        });
+      }
+      const mem = this._safeCreateMemory({
+        category: 'agent_discoveries',
+        title: `${agent.name} finding: ${short(f.content, 72)}`,
+        content: sanitizeForMemory(f.content),
+        tags: [agent.id, 'finding', f.category],
+        source_type: 'agent',
+        source_id: agent.id,
+        confidence: 0.85,
+      });
+      if (mem) emit('memory:created', { memory: mem, sessionId, agentId: agent.id });
+    }
+
+    for (const d of directives.decisions.slice(0, 5)) {
+      if (sessionId) {
+        this.postCollabMessage({
+          session_id: sessionId,
+          task_id: task.id,
+          channel: 'team',
+          from_agent_id: agent.id,
+          to_agent_id: null,
+          kind: 'decision',
+          content: d.content,
+        });
+      }
+      const mem = this._safeCreateMemory({
+        category: 'decisions',
+        title: `Decision (${agent.name}): ${short(d.content, 72)}`,
+        content: sanitizeForMemory(d.content),
+        tags: [agent.id, 'decision'],
+        source_type: 'agent',
+        source_id: agent.id,
+        confidence: 0.9,
+      });
+      if (mem) emit('memory:created', { memory: mem, sessionId, agentId: agent.id });
+    }
+
+    for (const m of directives.memories.slice(0, 5)) {
+      const mem = this._safeCreateMemory({
+        category: m.category || 'codebase_understanding',
+        title: sanitizeForMemory(m.title),
+        content: sanitizeForMemory(m.content),
+        tags: [agent.id, 'shared-brain'],
+        source_type: 'agent',
+        source_id: agent.id,
+        confidence: 0.85,
+      });
+      if (mem) emit('memory:created', { memory: mem, sessionId, agentId: agent.id });
+    }
+
+    if (!allowFollowUps || !sessionId || signal?.aborted) return;
+    const ctrl = this._getSessionCtrl(sessionId);
+    const allAgents = this.registry.list();
+
+    // Real agent-to-agent Q&A
+    for (const q of directives.questions.slice(0, 2)) {
+      if (ctrl.followUpCount >= MAX_FOLLOWUPS_PER_SESSION || signal?.aborted) break;
+      const target = allAgents.find(a => a.id === q.target || a.id.startsWith(q.target));
+      if (!target || target.id === agent.id || target.status === 'offline') continue;
+      ctrl.followUpCount++;
+
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: task.id,
+        channel: 'team',
+        from_agent_id: agent.id,
+        to_agent_id: target.id,
+        kind: 'question',
+        content: q.question,
+      });
+
+      const qStep = {
+        id: uid('step'),
+        kind: 'answer',
+        phase: 'collab',
+        role: `Answer @${agent.id}`,
+        title: `Answer question from ${agent.name}`,
+        agentId: target.id,
+        writeCapable: false,
+        prompt: `${agent.name} (@${agent.id}) asked you a question during live collaboration:\n\n"${q.question}"\n\nAnswer concisely and concretely based on the workspace and shared context.`,
+      };
+      await this._executeStep(task, qStep, outputs, {
+        sessionId,
+        signal,
+        responseChannel: 'team',
+        responseKind: 'answer',
+        replyTo: agent.id,
+        allowFollowUps: false,
+      });
+    }
+
+    // Real agent-to-agent subtask delegation (with shadow clone fallback if target is busy!)
+    for (const del of directives.delegations.slice(0, 2)) {
+      if (ctrl.followUpCount >= MAX_FOLLOWUPS_PER_SESSION || signal?.aborted) break;
+      let target = allAgents.find(a => a.id === del.target || a.id.startsWith(del.target));
+      if (!target || target.status === 'offline') continue;
+      if (target.status === 'busy' && target.type === 'original') {
+        try {
+          target = this.registry.createClone(target.id, { maxClonesPerAgent: this.getSettings().maxClonesPerAgent });
+          ctrl.spawnedClones.push(target.id);
+          emit('agent:update', target);
+        } catch {}
+      }
+      ctrl.followUpCount++;
+
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: task.id,
+        channel: 'team',
+        from_agent_id: agent.id,
+        to_agent_id: target.id,
+        kind: 'delegation',
+        content: del.subtask,
+      });
+
+      const dStep = {
+        id: uid('step'),
+        kind: 'delegation',
+        phase: 'collab',
+        role: `Delegated by @${agent.id}`,
+        title: `Delegated subtask: ${short(del.subtask, 64)}`,
+        agentId: target.id,
+        writeCapable: true,
+        isolate: true,
+        prompt: `${agent.name} (@${agent.id}) delegated this subtask to you:\n\n${del.subtask}\n\nComplete it concretely and report back.`,
+      };
+      await this._executeStep(task, dStep, outputs, {
+        sessionId,
+        signal,
+        responseChannel: 'team',
+        responseKind: 'output',
+        replyTo: agent.id,
+        allowFollowUps: false,
+      });
+    }
+  }
+
+  _legacyPrompt(step, outputs) {
+    let prompt = step.prompt;
+    if (step.dependsOn?.length) {
+      const depText = step.dependsOn.map(id => {
+        const o = outputs.get(id);
+        return `--- Dependency ${id} (${o?.agentName || o?.agentId || 'unknown'}) ---\n${short(o?.output || o?.error || '(no output)', 6000)}`;
+      }).join('\n\n');
+      prompt += `\n\nPrevious outputs:\n${depText}`;
+    }
+    return prompt;
+  }
+
+  _consolidate(task, steps, outputs, conflicts = []) {
     const parts = [];
-    parts.push(`# T3 Final Result`);
-    parts.push(`Objective: ${task.objective}`);
+    parts.push(`# CEO T3 Executive Summary`);
+    parts.push(`**Objective:** ${task.objective}`);
     parts.push('');
+
+    const allChanges = [];
+    const allTests = [];
+
     for (const step of steps) {
       if (step.kind === 'consolidate') continue;
       const o = outputs.get(step.id);
-      parts.push(`## ${o?.agentName || step.agentId} (${step.kind})`);
-      if (!o) { parts.push('_No output._'); parts.push(''); continue; }
-      if (o.ok) parts.push(o.output || '_Completed with no textual output._');
-      else parts.push(`_Failed_: ${o.error || 'unknown error'}`);
+      const label = step.title || step.kind;
+      parts.push(`## ${o?.agentName || step.agentId} — ${label} (${step.phase || step.kind})`);
+      if (!o) {
+        parts.push('_No output recorded._');
+        parts.push('');
+        continue;
+      }
+      if (o.changes?.length) allChanges.push(...o.changes);
+      if (o.directives?.testResults?.length) allTests.push(...o.directives.testResults.map(t => ({ agent: o.agentName || o.agentId, ...t })));
+      if (o.ok) parts.push(short(o.output || '_Completed with no textual output._', 2500));
+      else parts.push(`_Failed (${o.status})_: ${o.error || 'unknown error'}`);
       parts.push('');
     }
+
+    if (allChanges.length) {
+      parts.push('## Modified Files');
+      const seen = new Set();
+      for (const ch of allChanges) {
+        const key = `${ch.change_type}:${ch.file_path}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        parts.push(`- \`[${ch.change_type}]\` ${ch.file_path} (by ${ch.agent_id || 'agent'})`);
+      }
+      parts.push('');
+    }
+
+    if (allTests.length) {
+      parts.push('## Verification & Test Verdicts');
+      for (const t of allTests) parts.push(`- **[${t.status}]** (${t.agent}): ${t.summary}`);
+      parts.push('');
+    }
+
+    if (conflicts.length) {
+      parts.push('## Conflicts Requiring Review');
+      for (const c of conflicts) parts.push(`- \`${c.file_path}\`: ${c.reason}`);
+      parts.push('');
+    }
+
     const okCount = [...outputs.values()].filter(o => o && o.ok).length;
     const failCount = [...outputs.values()].filter(o => o && o.ok === false).length;
-    parts.push(`---`);
-    parts.push(`Summary: ${okCount} step(s) succeeded, ${failCount} failed. Orchestrated by T3.`);
+    parts.push('---');
+    parts.push(`Summary: ${okCount} step(s) succeeded, ${failCount} failed, ${allChanges.length} file change(s), ${conflicts.length} conflict(s). Orchestrated by CEO T3.`);
     return { ok: failCount === 0, status: 'consolidated', output: parts.join('\n'), agentId: 't3', agentName: 'T3' };
   }
 
   _finalOutput(steps, outputs) {
-    // prefer consolidate step output
     for (const step of [...steps].reverse()) {
       if (step.kind === 'consolidate') {
         const o = outputs.get(step.id);
@@ -334,7 +1774,7 @@ export class Orchestrator {
 
   async _storeTaskMemory(task, final, steps) {
     const summary = sanitizeForMemory(short(final, 2000));
-    this._safeCreateMemory({
+    const mem = this._safeCreateMemory({
       category: 'execution_summaries',
       title: `Task: ${short(task.objective, 100)}`,
       content: `Objective: ${task.objective}\nStatus: completed\nSteps: ${steps.length}\n\nResult summary:\n${summary}`,
@@ -344,5 +1784,6 @@ export class Orchestrator {
       source_id: task.id,
       confidence: 0.85,
     });
+    if (mem) emit('memory:created', { memory: mem, sessionId: task.session_id, agentId: 't3' });
   }
 }

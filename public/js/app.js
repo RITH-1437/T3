@@ -1,5 +1,7 @@
+import { createCollabController } from './collab.js';
+
 const state = {
-  view: 'ceo',
+  view: 'dashboard',
   agents: [],
   clones: [],
   tasks: [],
@@ -9,6 +11,8 @@ const state = {
   settings: {},
   stats: {},
   latestTaskId: null,
+  wsConnected: false,
+  sseConnected: false,
 };
 
 const $ = (id) => document.getElementById(id);
@@ -29,8 +33,17 @@ function setView(view) {
   state.view = view;
   document.querySelectorAll('.nav-item').forEach(btn => btn.classList.toggle('active', btn.dataset.view === view));
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
-  const titles = { dashboard:['OVERVIEW','Dashboard'], agents:['FLEET','Agent Fleet'], clones:['PARALLELISM','Shadow Clones'], ceo:['CENTRAL WORKSPACE','Workspace'], brain:['KNOWLEDGE','Shared Brain'], comms:['BUS','Communications'], tasks:['EXECUTION','Tasks'], settings:['SYSTEM','Settings'] };
-  const [kicker, title] = titles[view] || ['','T3'];
+  const titles = {
+    dashboard: ['OVERVIEW', 'Dashboard'],
+    agents: ['FLEET', 'Agent Fleet'],
+    clones: ['PARALLELISM', 'Shadow Clones'],
+    ceo: ['CENTRAL WORKSPACE', 'Mission Composer'],
+    brain: ['KNOWLEDGE', 'Shared Brain'],
+    comms: ['BUS', 'Communications'],
+    tasks: ['EXECUTION', 'Tasks'],
+    settings: ['SYSTEM', 'Settings'],
+  };
+  const [kicker, title] = titles[view] || ['', 'T3'];
   $('pageKicker').textContent = kicker;
   $('pageTitle').textContent = title;
   if (view === 'brain') loadMemories();
@@ -41,6 +54,7 @@ function setView(view) {
 
 function badgeForStatus(status) {
   const s = String(status||'').toLowerCase();
+  if (s === 'skipped') return `<span class="badge badge-muted">${esc(s)}</span>`;
   if (['idle','completed','online','delivered','ok'].includes(s)) return `<span class="badge badge-ok">${esc(s)}</span>`;
   if (['busy','running','planning','pending','queued','awaiting_approval'].includes(s)) return `<span class="badge badge-warn">${esc(s)}</span>`;
   if (['error','failed','missing','offline','cancelled','stopped'].includes(s)) return `<span class="badge badge-bad">${esc(s)}</span>`;
@@ -140,6 +154,7 @@ function renderWorkspaceAgents() {
 async function loadAgents() {
   const agents = await api('/api/agents');
   state.agents = agents;
+  collabCtrl.emitIndicators();
   state.clones = agents.filter(a => a.type === 'clone');
   const originals = agents.filter(a => a.type === 'original');
   $('dashboardAgents').innerHTML = originals.map(a => agentCard(a)).join('') || '<div class="empty">No agents.</div>';
@@ -148,6 +163,8 @@ async function loadAgents() {
   $('cloneParent').innerHTML = originals.map(a => `<option value="${esc(a.id)}">${esc(a.name)} (${esc(a.status)})</option>`).join('');
   renderWorkspaceAgents();
   renderClones();
+  collabCtrl.renderComposerAgentChips();
+  collabCtrl.renderAll();
 }
 
 function renderClones() {
@@ -194,6 +211,7 @@ function taskCard(t) {
   const out = t.result_text || t.error_text || '';
   const canApprove = t.status === 'awaiting_approval';
   const canCancel = ['pending','planning','running','awaiting_approval'].includes(t.status);
+  const canRetry = ['completed','failed','cancelled'].includes(t.status);
   return `
     <div class="task-card">
       <div class="task-top">
@@ -215,6 +233,7 @@ function taskCard(t) {
         <button class="btn btn-ghost btn-sm" data-action="task-details" data-id="${esc(t.id)}">Details</button>
         ${canApprove ? `<button class="btn btn-primary btn-sm" data-action="task-approve" data-id="${esc(t.id)}">Approve & Run</button>` : ''}
         ${canCancel ? `<button class="btn btn-ghost btn-sm btn-danger" data-action="task-cancel" data-id="${esc(t.id)}">Cancel</button>` : ''}
+        ${canRetry ? `<button class="btn btn-ghost btn-sm" data-action="task-retry" data-id="${esc(t.id)}">Retry</button>` : ''}
       </div>
     </div>`;
 }
@@ -380,6 +399,8 @@ async function loadSettingsAndAudit() {
   $('settingMaxParallel').value = settings.maxParallelTasks ?? 3;
   $('settingTimeout').value = settings.taskTimeoutMs ?? 300000;
   $('settingApproval').checked = !!settings.requireCommandApproval;
+  if ($('settingWriteAccess')) $('settingWriteAccess').checked = settings.agentWriteAccess !== false;
+  collabCtrl.syncWorkspaceDefault(settings.workspaceRoot || '');
   renderWorkspaceContext();
   renderEnvInfo();
   renderAudits();
@@ -393,6 +414,8 @@ function renderEnvInfo() {
     <div class="kv"><div class="k">Workspace root</div><div class="v">${esc(short(s.workspaceRoot || '-', 50))}</div></div>
     <div class="kv"><div class="k">DB path</div><div class="v">${esc(s.dbPath || './data/t3.db')}</div></div>
     <div class="kv"><div class="k">Command approval</div><div class="v">${s.requireCommandApproval ? 'required for dangerous ops' : 'off'}</div></div>
+    <div class="kv"><div class="k">Agent file edits</div><div class="v">${s.agentWriteAccess !== false ? 'allowed for implementation steps' : 'read-only'}</div></div>
+    <div class="kv"><div class="k">Access</div><div class="v">${s.authRequired ? 'token required' : 'loopback only (no token)'}</div></div>
     ${originals.map(a => `<div class="kv"><div class="k">${esc(a.name)} CLI</div><div class="v">${esc(a.config?.detectedPath || 'not found')} (${esc(a.status)})</div></div>`).join('')}
   `;
 }
@@ -413,33 +436,135 @@ function showModal(title, content) {
 function hideModal() { $('modal').classList.remove('show'); $('modal').setAttribute('aria-hidden', 'true'); }
 
 async function refreshAll() {
-  await Promise.all([loadStats(), loadAgents(), loadTasks(), loadMessages()]);
+  await Promise.all([loadStats(), loadAgents(), loadTasks(), loadMessages(), loadMemories()]);
+  await collabCtrl.loadSessions(true);
   if (state.view === 'settings') await loadSettingsAndAudit();
-  if (state.view === 'brain') await loadMemories();
 }
 
-function connectEvents() {
+function updateConnectionPill() {
+  const el = $('serverStatus');
+  if (!el) return;
+  if (state.wsConnected) {
+    el.innerHTML = '<span class="dot dot-ok"></span><span>Live (WebSocket)</span>';
+  } else if (state.sseConnected) {
+    el.innerHTML = '<span class="dot dot-ok"></span><span>Connected (SSE)</span>';
+  } else {
+    el.innerHTML = '<span class="dot dot-bad"></span><span>Reconnecting...</span>';
+  }
+}
+
+function scheduleBackgroundRefresh() {
+  clearTimeout(scheduleBackgroundRefresh._t);
+  scheduleBackgroundRefresh._t = setTimeout(() => {
+    Promise.all([loadStats(), loadTasks(), loadMessages()]).catch(console.error);
+  }, 350);
+}
+
+function renderChatIndicators({ unread = 0, busy = false } = {}) {
+  const badge = $('chatFabBadge');
+  if (badge) {
+    badge.hidden = !unread;
+    badge.textContent = unread > 99 ? '99+' : String(unread);
+  }
+  const live = $('chatFabLive'); if (live) live.hidden = !busy;
+  const fab = $('chatFab');
+  if (fab) fab.setAttribute('aria-label', `Open T3 live chat${unread ? ` (${unread} unread)` : ''}${busy ? ', agents working' : ''}`);
+}
+
+const collabCtrl = createCollabController({
+  api,
+  getState: () => state,
+  onGlobalRefresh: () => scheduleBackgroundRefresh(),
+  onIndicators: renderChatIndicators,
+});
+
+function isChatOpen() { return !$('view-collab')?.hidden; }
+
+function openChat({ newMission = false } = {}) {
+  const dock = $('view-collab'); if (!dock) return;
+  dock.hidden = false;
+  document.body.classList.add('chat-open');
+  $('chatFab')?.setAttribute('aria-expanded', 'true');
+  if (newMission) {
+    collabCtrl.state.composerNewMode = true;
+    collabCtrl.state.channel = 'team';
+  }
+  collabCtrl.setOpen(true);
+  localStorage.setItem('t3_chat_open', '1');
+  setTimeout(() => $('collabComposerInput')?.focus(), 0);
+}
+
+function closeChat() {
+  const dock = $('view-collab'); if (!dock) return;
+  dock.hidden = true;
+  document.body.classList.remove('chat-open');
+  $('chatFab')?.setAttribute('aria-expanded', 'false');
+  collabCtrl.setOpen(false);
+  localStorage.setItem('t3_chat_open', '0');
+  $('chatFab')?.focus();
+}
+
+function bindChatDock() {
+  $('chatFab')?.addEventListener('click', () => (isChatOpen() ? closeChat() : openChat()));
+  $('chatDockClose')?.addEventListener('click', closeChat);
+  $('chatDockExpand')?.addEventListener('click', () => {
+    const dock = $('view-collab');
+    const expanded = dock.classList.toggle('is-expanded');
+    $('chatDockExpand').setAttribute('aria-label', expanded ? 'Restore chat size' : 'Expand chat');
+    $('chatDockExpand').innerHTML = expanded ? '&#x2921;' : '&#x2922;';
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !isChatOpen()) return;
+    if ($('modal')?.classList.contains('show')) return; // let Esc close the modal first
+    closeChat();
+  });
+  if (localStorage.getItem('t3_chat_open') === '1') openChat();
+}
+
+// SSE is only a fallback: with both streams open every event would be delivered twice.
+let eventSource = null;
+function openSse() {
+  if (eventSource) return;
   const es = new EventSource('/api/events');
-  es.onopen = () => { $('serverStatus').innerHTML = '<span class="dot dot-ok"></span><span>Connected</span>'; };
-  es.onerror = () => { $('serverStatus').innerHTML = '<span class="dot dot-bad"></span><span>Disconnected (retrying)</span>'; };
+  eventSource = es;
+  es.onopen = () => { state.sseConnected = true; updateConnectionPill(); };
+  es.onerror = () => { state.sseConnected = false; updateConnectionPill(); };
   es.onmessage = async (e) => {
     try {
       const evt = JSON.parse(e.data);
       if (evt.event === 'hello') return;
-      // lightweight refresh strategy for MVP
-      if (evt.event === 'task:update' || evt.event === 'message' || evt.event === 'agent:update' || evt.event === 'audit') {
-        // debounce-ish: just refresh key data
-        clearTimeout(connectEvents._t);
-        connectEvents._t = setTimeout(() => { refreshAll().catch(console.error); }, 250);
+      // Only forward SSE to collabCtrl if WebSocket isn't active (prevents duplicate processing)
+      if (!state.wsConnected) {
+        collabCtrl.handleLiveEvent(evt);
+      }
+      if (['task:update', 'message', 'agent:update', 'audit', 'session:update'].includes(evt.event)) {
+        scheduleBackgroundRefresh();
       }
     } catch {}
   };
+}
+function closeSse() {
+  if (!eventSource) return;
+  eventSource.close();
+  eventSource = null;
+  state.sseConnected = false;
+}
+
+function connectEvents() {
+  let fallbackTimer = setTimeout(openSse, 3000); // WebSocket did not come up quickly
+  collabCtrl.connectWebSocket((kind, ok) => {
+    state.wsConnected = ok;
+    if (ok) { clearTimeout(fallbackTimer); closeSse(); }
+    else openSse();
+    updateConnectionPill();
+  });
 }
 
 function bindUI() {
   document.querySelectorAll('.nav-item').forEach(btn => btn.addEventListener('click', () => setView(btn.dataset.view)));
   $('refreshBtn').addEventListener('click', () => refreshAll().catch(showErr));
-  $('newObjectiveBtn').addEventListener('click', () => { setView('ceo'); $('objectiveText')?.focus(); });
+  $('newObjectiveBtn').addEventListener('click', () => openChat({ newMission: true }));
+  bindChatDock();
   $('refreshAgentsBtn')?.addEventListener('click', async () => { try { await api('/api/agents/refresh', { method:'POST' }); await loadAgents(); await loadStats(); } catch(e){ showErr(e); } });
   $('refreshAgentsBtn2')?.addEventListener('click', async () => { try { await api('/api/agents/refresh', { method:'POST' }); await loadAgents(); await loadStats(); } catch(e){ showErr(e); } });
   $('modalClose').addEventListener('click', hideModal);
@@ -565,6 +690,7 @@ function bindUI() {
         maxParallelTasks: Number($('settingMaxParallel').value),
         taskTimeoutMs: Number($('settingTimeout').value),
         requireCommandApproval: $('settingApproval').checked,
+        agentWriteAccess: $('settingWriteAccess') ? $('settingWriteAccess').checked : undefined,
       })});
       $('settingsStatus').textContent = 'Saved.';
       await loadSettingsAndAudit(); await loadStats();
@@ -596,6 +722,10 @@ function bindUI() {
       } else if (action === 'task-approve') {
         await api(`/api/tasks/${encodeURIComponent(id)}/approve`, { method:'POST' });
         await refreshAll();
+      } else if (action === 'task-retry') {
+        const t = await api(`/api/tasks/${encodeURIComponent(id)}/retry`, { method:'POST', body: '{}' });
+        state.latestTaskId = t.id;
+        await refreshAll();
       } else if (action === 'task-cancel') {
         await api(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method:'POST' });
         await refreshAll();
@@ -618,8 +748,10 @@ function debounce(fn, ms) { let t; return (...args) => { clearTimeout(t); t = se
 
 async function init() {
   bindUI();
+  collabCtrl.init();
   connectEvents();
   try {
+    await loadSettingsAndAudit();
     await refreshAll();
   } catch (e) {
     console.error(e);

@@ -1,14 +1,14 @@
 {
   "name": "t3-command-center",
-  "version": "0.1.0",
+  "version": "0.3.0",
   "description": "T3 - AI Agent Command Center. One CEO. Multiple Minds. One Shared Brain.",
   "type": "module",
   "main": "src/server/start.js",
   "scripts": {
-    "dev": "node --experimental-sqlite --watch src/server/start.js",
-    "start": "node --experimental-sqlite src/server/start.js",
-    "test": "node --experimental-sqlite --test tests/*.test.js",
-    "check": "node --check src/server/start.js"
+    "dev": "node --experimental-sqlite --disable-warning=ExperimentalWarning --watch src/server/start.js",
+    "start": "node --experimental-sqlite --disable-warning=ExperimentalWarning src/server/start.js",
+    "test": "node --experimental-sqlite --disable-warning=ExperimentalWarning --test tests/*.test.js",
+    "check": "node --check src/server/start.js && node --check src/core/orchestrator.js && node --check src/server/index.js"
   },
   "engines": {
     "node": ">=22.5.0"

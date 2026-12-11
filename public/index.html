@@ -4,6 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>T3 - AI Command Center</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
@@ -21,8 +22,8 @@
       </div>
 
       <nav class="nav" id="nav">
-        <button class="nav-item active" data-view="ceo"><span class="nav-icon">&#9650;</span><span>Workspace</span></button>
-        <button class="nav-item" data-view="dashboard"><span class="nav-icon">&#8962;</span><span>Dashboard</span></button>
+        <button class="nav-item" data-view="ceo"><span class="nav-icon">&#9650;</span><span>Mission Composer</span></button>
+        <button class="nav-item active" data-view="dashboard"><span class="nav-icon">&#8962;</span><span>Dashboard</span></button>
         <button class="nav-item" data-view="agents"><span class="nav-icon">&#9673;</span><span>Agent Fleet</span></button>
         <button class="nav-item" data-view="clones"><span class="nav-icon">&#9677;</span><span>Shadow Clones</span></button>
         <button class="nav-item" data-view="tasks"><span class="nav-icon">&#9776;</span><span>Tasks</span></button>
@@ -41,17 +42,17 @@
     <main class="main">
       <header class="topbar">
         <div>
-          <div class="page-kicker" id="pageKicker">CENTRAL WORKSPACE</div>
-          <h1 class="page-title" id="pageTitle">Workspace</h1>
+          <div class="page-kicker" id="pageKicker">OVERVIEW</div>
+          <h1 class="page-title" id="pageTitle">Dashboard</h1>
           <div class="topbar-sub">Project: <span id="topbarWorkspacePath" class="topbar-path">-</span></div>
         </div>
         <div class="topbar-actions">
           <button class="btn btn-ghost" id="refreshBtn">Refresh</button>
-          <button class="btn btn-primary" id="newObjectiveBtn">Focus Composer</button>
+          <button class="btn btn-primary" id="newObjectiveBtn">New Team Mission</button>
         </div>
       </header>
 
-      <section class="view active" id="view-ceo">
+      <section class="view" id="view-ceo">
         <div class="workspace-banner">
           <div class="workspace-banner-left">
             <div class="workspace-banner-label">ACTIVE PROJECT WORKSPACE</div>
@@ -153,7 +154,7 @@
         </div>
       </section>
 
-      <section class="view" id="view-dashboard">
+      <section class="view active" id="view-dashboard">
         <div class="stats-grid">
           <div class="stat-card"><div class="stat-label">Original Agents</div><div class="stat-value" id="statAgents">-</div><div class="stat-sub" id="statAgentsSub">Codex / Claude / AGY</div></div>
           <div class="stat-card"><div class="stat-label">Shadow Clones</div><div class="stat-value" id="statClones">-</div><div class="stat-sub">Parallel workers</div></div>
@@ -278,9 +279,10 @@
             <form id="settingsForm" class="form">
               <label class="field"><span>Default workspace root</span><input id="settingWorkspaceRoot" class="input" placeholder="D:\projects\my-app" /></label>
               <label class="field"><span>Max clones per agent</span><input id="settingMaxClones" type="number" min="0" max="20" class="input" /></label>
-              <label class="field"><span>Max parallel tasks</span><input id="settingMaxParallel" type="number" min="1" max="10" class="input" /></label>
+              <label class="field"><span>Max parallel tasks</span><input id="settingMaxParallel" type="number" min="1" max="16" class="input" /></label>
               <label class="field"><span>Task timeout (ms)</span><input id="settingTimeout" type="number" min="10000" step="1000" class="input" /></label>
               <label class="field field-inline"><input type="checkbox" id="settingApproval" /> <span>Require approval for dangerous objectives/commands</span></label>
+              <label class="field field-inline"><input type="checkbox" id="settingWriteAccess" /> <span>Let implementation steps edit files in the workspace (Claude acceptEdits · Codex workspace-write · Antigravity accept-edits)</span></label>
               <div class="form-actions"><button class="btn btn-primary" type="submit">Save Settings</button><span class="form-note" id="settingsStatus"></span></div>
             </form>
           </div>
@@ -295,6 +297,178 @@
       </section>
     </main>
   </div>
+
+
+  <!-- Live chat: floating bot launcher + docked multi-agent chat workspace -->
+  <button type="button" class="chat-fab" id="chatFab" aria-label="Open T3 live chat" aria-expanded="false" aria-controls="view-collab" title="T3 Live Chat">
+    <span class="chat-fab-icon"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <line x1="16" y1="3.5" x2="16" y2="8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="16" cy="3.5" r="2" fill="currentColor"/>
+            <rect x="5" y="8" width="22" height="17" rx="6" fill="currentColor"/>
+            <circle cx="11.5" cy="16" r="2.4" class="bot-eye"/>
+            <circle cx="20.5" cy="16" r="2.4" class="bot-eye"/>
+            <rect x="12" y="20.5" width="8" height="1.8" rx=".9" class="bot-eye"/>
+            <rect x="2" y="13" width="3" height="6" rx="1.5" fill="currentColor"/>
+            <rect x="27" y="13" width="3" height="6" rx="1.5" fill="currentColor"/>
+          </svg></span>
+    <span class="chat-fab-live" id="chatFabLive" hidden></span>
+    <span class="chat-fab-badge" id="chatFabBadge" hidden>0</span>
+  </button>
+
+  <section class="chat-dock" id="view-collab" role="dialog" aria-modal="false" aria-labelledby="chatDockTitle" hidden>
+    <header class="chat-dock-head">
+      <div class="chat-dock-brand">
+        <span class="chat-dock-bot"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
+            <line x1="16" y1="3.5" x2="16" y2="8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+            <circle cx="16" cy="3.5" r="2" fill="currentColor"/>
+            <rect x="5" y="8" width="22" height="17" rx="6" fill="currentColor"/>
+            <circle cx="11.5" cy="16" r="2.4" class="bot-eye"/>
+            <circle cx="20.5" cy="16" r="2.4" class="bot-eye"/>
+            <rect x="12" y="20.5" width="8" height="1.8" rx=".9" class="bot-eye"/>
+            <rect x="2" y="13" width="3" height="6" rx="1.5" fill="currentColor"/>
+            <rect x="27" y="13" width="3" height="6" rx="1.5" fill="currentColor"/>
+          </svg></span>
+        <div>
+          <div class="chat-dock-title" id="chatDockTitle">T3 Live Chat</div>
+          <div class="chat-dock-sub">CEO T3 + your agent team, live</div>
+        </div>
+      </div>
+      <div class="chat-dock-actions">
+        <button type="button" class="chat-dock-btn" id="chatDockExpand" aria-label="Expand chat" title="Expand">&#x2922;</button>
+        <button type="button" class="chat-dock-btn" id="chatDockClose" aria-label="Close chat" title="Close (Esc)">&#x2715;</button>
+      </div>
+    </header>
+    <div class="chat-dock-body">
+        <div class="collab-topbar">
+          <div class="collab-topbar-left">
+            <select id="collabSessionSelect" class="input collab-session-select"></select>
+            <button type="button" class="btn btn-ghost btn-sm" id="collabNewSessionBtn">+ New</button>
+            <div id="collabSessionStatus"><span class="badge badge-live">READY</span></div>
+            <div class="collab-progress-wrap">
+              <div class="collab-progress-meta">
+                <span id="collabProgressText">Submit a task to start</span>
+                <span class="collab-ws-chip" title="Active Workspace" id="collabWorkspaceDisplay">-</span>
+              </div>
+              <div class="collab-progress-bar"><div class="collab-progress-fill" id="collabProgressFill" style="width:0%"></div></div>
+            </div>
+          </div>
+          <div class="collab-controls">
+            <button type="button" class="btn btn-primary btn-sm" id="collabApproveBtn" style="display:none">Approve &amp; Run</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="collabPauseBtn" style="display:none">Pause</button>
+            <button type="button" class="btn btn-primary btn-sm" id="collabResumeBtn" style="display:none">Resume</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="collabRedirectToggleBtn" disabled>Redirect</button>
+            <button type="button" class="btn btn-ghost btn-sm btn-danger" id="collabStopBtn" disabled>Stop All</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="collabQuickCloneBtn">+ Clone</button>
+          </div>
+        </div>
+
+        <div class="collab-redirect-bar" id="collabRedirectBar" style="display:none">
+          <form id="collabRedirectForm" class="redirect-form">
+            <select id="collabRedirectTarget" class="input input-auto"></select>
+            <input id="collabRedirectInput" class="input" placeholder="Send a live redirect instruction to CEO T3 or a specific agent..." />
+            <button type="submit" class="btn btn-primary btn-sm">Apply Redirect</button>
+          </form>
+        </div>
+
+        <div class="collab-shell">
+          <aside class="collab-rail">
+            <div class="rail-section">
+              <div class="rail-head"><span>TEAM &amp; CHANNELS</span></div>
+              <div id="collabTeamRoster" class="channel-list"></div>
+            </div>
+            <div class="rail-section rail-history">
+              <div class="rail-head"><span>TASK HISTORY</span></div>
+              <div id="collabHistoryList" class="history-list"></div>
+            </div>
+          </aside>
+
+          <section class="collab-chat-col">
+            <div class="chat-head">
+              <div>
+                <div class="chat-head-title" id="collabChannelTitle"># Team Chat</div>
+                <div class="chat-head-sub" id="collabChannelSub">Submit a task to CEO T3 to launch real-time multi-agent collaboration.</div>
+              </div>
+              <div class="chat-head-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="collabBackTeamBtn" style="display:none">Back to #Team</button>
+                <div class="filter-pills">
+                  <button type="button" class="filter-pill active" data-collab-filter="all">All</button>
+                  <button type="button" class="filter-pill" data-collab-filter="plans">Plans</button>
+                  <button type="button" class="filter-pill" data-collab-filter="qa">Q&amp;A / Review</button>
+                  <button type="button" class="filter-pill" data-collab-filter="findings">Findings</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="chat-stream" id="collabMessages"></div>
+
+            <div class="live-banner" id="collabLiveBanner" style="display:none"></div>
+
+            <form class="chat-composer" id="collabComposerForm">
+              <div class="composer-options">
+                <select id="collabModeSelect" class="input-mini" title="Execution strategy">
+                  <option value="collaborative">Auto Collaborative (Audit → Impl → Review → Test)</option>
+                  <option value="parallel">Parallel Execution</option>
+                  <option value="review">Execute + Cross-Review</option>
+                  <option value="single">Single Agent</option>
+                </select>
+                <div class="agent-chips" id="collabAgentChips"></div>
+                <label class="mini-opt" title="Shadow clones per selected agent">
+                  <span>Clones</span>
+                  <input id="collabCloneCount" type="number" min="0" max="5" value="0" class="input-mini num" />
+                </label>
+                <label class="mini-opt">
+                  <input type="checkbox" id="collabRequireApproval" />
+                  <span>Approval gate</span>
+                </label>
+                <input id="collabWorkspaceInput" class="input-mini ws" placeholder="Workspace path (default)" />
+              </div>
+              <div class="composer-row">
+                <textarea id="collabComposerInput" rows="2" placeholder="Describe your task for CEO T3..."></textarea>
+                <button type="submit" class="btn btn-primary composer-send" id="collabComposerSubmit">Launch Team</button>
+              </div>
+            </form>
+          </section>
+
+          <aside class="collab-inspector">
+            <div class="inspector-tabs">
+              <button type="button" class="inspector-tab active" data-collab-tab="graph">Task Graph</button>
+              <button type="button" class="inspector-tab" data-collab-tab="terminal">Terminal</button>
+              <button type="button" class="inspector-tab" data-collab-tab="preview">Diffs &amp; Preview</button>
+              <button type="button" class="inspector-tab" data-collab-tab="brain">Brain</button>
+            </div>
+
+            <div class="inspector-pane active" id="collab-pane-graph">
+              <div id="collabTaskGraph" class="task-graph"></div>
+            </div>
+
+            <div class="inspector-pane" id="collab-pane-terminal">
+              <div class="term-toolbar">
+                <select id="collabTerminalAgentFilter" class="input-mini"><option value="all">All Agents</option></select>
+                <label class="mini-opt"><input type="checkbox" id="collabTerminalAutoScroll" checked /> <span>Auto-scroll</span></label>
+              </div>
+              <div id="collabTerminalOut" class="term-out"></div>
+            </div>
+
+            <div class="inspector-pane" id="collab-pane-preview">
+              <div class="preview-section-title">Test &amp; Review Verdicts</div>
+              <div id="collabTestSummary"></div>
+              <div class="preview-section-title">Modified Files</div>
+              <div id="collabChangesList" class="changes-list"></div>
+              <div id="collabChangeDetail" class="change-detail"></div>
+            </div>
+
+            <div class="inspector-pane" id="collab-pane-brain">
+              <form id="collabQuickBrainForm" class="quick-brain-form">
+                <input id="collabQuickBrainTitle" class="input-mini" placeholder="Quick memory title..." />
+                <input id="collabQuickBrainContent" class="input-mini" placeholder="Key constraint, decision, or fact..." />
+                <button type="submit" class="btn btn-ghost btn-sm">+ Store</button>
+              </form>
+              <div id="collabBrainList" class="brain-mini-list"></div>
+            </div>
+          </aside>
+        </div>
+          </div>
+  </section>
 
   <div class="modal" id="modal" aria-hidden="true">
     <div class="modal-card">
