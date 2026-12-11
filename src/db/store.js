@@ -67,11 +67,19 @@ export class Store {
     if (patch.last_seen_at !== undefined) { fields.push('last_seen_at=?'); vals.push(patch.last_seen_at); }
     if (patch.auth_status !== undefined) { fields.push('auth_status=?'); vals.push(patch.auth_status); }
     if (patch.config !== undefined) { fields.push('config_json=?'); vals.push(j(patch.config)); }
+    if (patch.current_task !== undefined) { fields.push('current_task=?'); vals.push(patch.current_task); }
+    if (patch.progress !== undefined) { fields.push('progress=?'); vals.push(Number(patch.progress) || 0); }
     vals.push(id);
     this.db.prepare(`UPDATE agents SET ${fields.join(', ')} WHERE id=?`).run(...vals);
     return this.getAgent(id);
   }
-  deleteAgent(id) { this.db.prepare('DELETE FROM agents WHERE id=?').run(id); }
+  deleteAgent(id) {
+    // Run/task history keeps referencing the removed (clone) agent id by design, so the delete must
+    // not be blocked by those foreign keys. PRAGMA foreign_keys cannot change inside a transaction.
+    this.db.exec('PRAGMA foreign_keys = OFF');
+    try { this.db.prepare('DELETE FROM agents WHERE id=?').run(id); }
+    finally { this.db.exec('PRAGMA foreign_keys = ON'); }
+  }
   _agent(r) {
     return { ...r, capabilities: p(r.capabilities_json, []), config: p(r.config_json, {}), capabilities_json: undefined, config_json: undefined };
   }
@@ -80,8 +88,8 @@ export class Store {
   createTask(data) {
     const id = data.id || uid('task');
     const ts = now();
-    this.db.prepare(`INSERT INTO tasks(id,objective,status,plan_json,assigned_agent_id,parent_task_id,priority,result_text,error_text,created_by,approved,created_at,updated_at,workspace)
-      VALUES(@id,@objective,@status,@plan_json,@assigned_agent_id,@parent_task_id,@priority,@result_text,@error_text,@created_by,@approved,@created_at,@updated_at,@workspace)`)
+    this.db.prepare(`INSERT INTO tasks(id,objective,status,plan_json,assigned_agent_id,parent_task_id,priority,result_text,error_text,created_by,approved,created_at,updated_at,workspace,session_id,paused)
+      VALUES(@id,@objective,@status,@plan_json,@assigned_agent_id,@parent_task_id,@priority,@result_text,@error_text,@created_by,@approved,@created_at,@updated_at,@workspace,@session_id,@paused)`)
       .run({
         id,
         objective: data.objective,
@@ -97,6 +105,8 @@ export class Store {
         created_at: ts,
         updated_at: ts,
         workspace: data.workspace ?? null,
+        session_id: data.session_id ?? null,
+        paused: data.paused ? 1 : 0,
       });
     return this.getTask(id);
   }
@@ -113,7 +123,7 @@ export class Store {
     const next = { ...existing, ...patch };
     this.db.prepare(`UPDATE tasks SET status=@status, plan_json=@plan_json, assigned_agent_id=@assigned_agent_id,
       result_text=@result_text, error_text=@error_text, approved=@approved, updated_at=@updated_at,
-      started_at=@started_at, finished_at=@finished_at, workspace=@workspace WHERE id=@id`)
+      started_at=@started_at, finished_at=@finished_at, workspace=@workspace, session_id=@session_id, paused=@paused WHERE id=@id`)
       .run({
         id,
         status: next.status,
@@ -126,26 +136,58 @@ export class Store {
         started_at: next.started_at ?? null,
         finished_at: next.finished_at ?? null,
         workspace: next.workspace ?? null,
+        session_id: next.session_id ?? null,
+        paused: next.paused ? 1 : 0,
       });
     return this.getTask(id);
   }
-  _task(r) { return { ...r, plan: p(r.plan_json, {}), approved: !!r.approved, plan_json: undefined }; }
+  _task(r) { return { ...r, plan: p(r.plan_json, {}), approved: !!r.approved, paused: !!r.paused, plan_json: undefined }; }
 
   // Task runs
   createRun(data) {
     const id = data.id || uid('run');
-    this.db.prepare(`INSERT INTO task_runs(id,task_id,agent_id,status,prompt,output_text,error_text,exit_code,started_at,finished_at,created_at)
-      VALUES(@id,@task_id,@agent_id,@status,@prompt,@output_text,@error_text,@exit_code,@started_at,@finished_at,@created_at)`)
-      .run({ id, task_id: data.task_id, agent_id: data.agent_id, status: data.status ?? 'queued', prompt: data.prompt ?? null, output_text: data.output_text ?? null, error_text: data.error_text ?? null, exit_code: data.exit_code ?? null, started_at: data.started_at ?? null, finished_at: data.finished_at ?? null, created_at: now() });
+    this.db.prepare(`INSERT INTO task_runs(id,task_id,agent_id,status,prompt,output_text,error_text,exit_code,started_at,finished_at,created_at,session_id,step_id,role,phase,progress,cwd,worktree_path)
+      VALUES(@id,@task_id,@agent_id,@status,@prompt,@output_text,@error_text,@exit_code,@started_at,@finished_at,@created_at,@session_id,@step_id,@role,@phase,@progress,@cwd,@worktree_path)`)
+      .run({
+        id,
+        task_id: data.task_id,
+        agent_id: data.agent_id,
+        status: data.status ?? 'queued',
+        prompt: data.prompt ?? null,
+        output_text: data.output_text ?? null,
+        error_text: data.error_text ?? null,
+        exit_code: data.exit_code ?? null,
+        started_at: data.started_at ?? null,
+        finished_at: data.finished_at ?? null,
+        created_at: now(),
+        session_id: data.session_id ?? null,
+        step_id: data.step_id ?? null,
+        role: data.role ?? null,
+        phase: data.phase ?? null,
+        progress: Number(data.progress ?? 0),
+        cwd: data.cwd ?? null,
+        worktree_path: data.worktree_path ?? null,
+      });
     return this.getRun(id);
   }
   getRun(id) { return this.db.prepare('SELECT * FROM task_runs WHERE id=?').get(id) || null; }
   listRunsForTask(taskId) { return this.db.prepare('SELECT * FROM task_runs WHERE task_id=? ORDER BY created_at ASC').all(taskId); }
+  listRunsForSession(sessionId) { return this.db.prepare('SELECT * FROM task_runs WHERE session_id=? ORDER BY created_at ASC').all(sessionId); }
   updateRun(id, patch) {
     const existing = this.getRun(id); if (!existing) return null;
     const next = { ...existing, ...patch };
-    this.db.prepare(`UPDATE task_runs SET status=@status, output_text=@output_text, error_text=@error_text, exit_code=@exit_code, started_at=@started_at, finished_at=@finished_at WHERE id=@id`)
-      .run({ id, status: next.status, output_text: next.output_text ?? null, error_text: next.error_text ?? null, exit_code: next.exit_code ?? null, started_at: next.started_at ?? null, finished_at: next.finished_at ?? null });
+    this.db.prepare(`UPDATE task_runs SET status=@status, output_text=@output_text, error_text=@error_text, exit_code=@exit_code, started_at=@started_at, finished_at=@finished_at, progress=@progress, worktree_path=@worktree_path WHERE id=@id`)
+      .run({
+        id,
+        status: next.status,
+        output_text: next.output_text ?? null,
+        error_text: next.error_text ?? null,
+        exit_code: next.exit_code ?? null,
+        started_at: next.started_at ?? null,
+        finished_at: next.finished_at ?? null,
+        progress: Number(next.progress ?? 0),
+        worktree_path: next.worktree_path ?? null,
+      });
     return this.getRun(id);
   }
 
@@ -192,11 +234,16 @@ export class Store {
     return this.getMemory(id);
   }
   deleteMemory(id) { this.db.prepare('DELETE FROM memories WHERE id=?').run(id); }
-  searchMemories(query, limit = 20) {
+  searchMemories(query, limit = 20, { category, project } = {}) {
     const q = String(query || '').trim().toLowerCase();
-    if (!q) return this.listMemories({ limit });
+    if (!q) return this.listMemories({ category, project, limit });
     const terms = q.split(/\s+/).filter(Boolean).slice(0, 8);
-    const rows = this.db.prepare('SELECT * FROM memories WHERE approved=1 ORDER BY updated_at DESC LIMIT 500').all().map(r => this._memory(r));
+    let sql = 'SELECT * FROM memories WHERE approved=1';
+    const args = [];
+    if (category) { sql += ' AND category=?'; args.push(category); }
+    if (project) { sql += ' AND project=?'; args.push(project); }
+    sql += ' ORDER BY updated_at DESC LIMIT 2000';
+    const rows = this.db.prepare(sql).all(...args).map(r => this._memory(r));
     const scored = rows.map(m => {
       const hay = `${m.title}\n${m.content}\n${(m.tags||[]).join(' ')}\n${m.project||''}`.toLowerCase();
       let score = 0;
@@ -234,8 +281,8 @@ export class Store {
   }
   getMessage(id) { const r = this.db.prepare('SELECT * FROM messages WHERE id=?').get(id); return r ? { ...r, metadata: p(r.metadata_json, {}) } : null; }
   listMessages({ task_id, limit = 200 } = {}) {
-    if (task_id) return this.db.prepare('SELECT * FROM messages WHERE task_id=? ORDER BY created_at ASC LIMIT ?').all(task_id, limit).map(r => ({...r, metadata: p(r.metadata_json,{})}));
-    return this.db.prepare('SELECT * FROM messages ORDER BY created_at DESC LIMIT ?').all(limit).map(r => ({...r, metadata: p(r.metadata_json,{})})).reverse();
+    if (task_id) return this.db.prepare('SELECT * FROM messages WHERE task_id=? ORDER BY created_at DESC, rowid DESC LIMIT ?').all(task_id, limit).map(r => ({...r, metadata: p(r.metadata_json,{})})).reverse();
+    return this.db.prepare('SELECT * FROM messages ORDER BY created_at DESC, rowid DESC LIMIT ?').all(limit).map(r => ({...r, metadata: p(r.metadata_json,{})})).reverse();
   }
 
   // Audits
@@ -249,6 +296,166 @@ export class Store {
     return this.db.prepare('SELECT * FROM audits ORDER BY created_at DESC LIMIT ?').all(limit).map(r => ({...r, detail: p(r.detail_json,{})}));
   }
 
+  // Collaboration Sessions
+  createSession(data) {
+    const id = data.id || uid('sess');
+    const ts = now();
+    this.db.prepare(`INSERT INTO collab_sessions(id,task_id,title,objective,workspace,mode,status,participants_json,plan_json,memory_ids_json,summary_text,error_text,paused,created_at,updated_at,finished_at)
+      VALUES(@id,@task_id,@title,@objective,@workspace,@mode,@status,@participants_json,@plan_json,@memory_ids_json,@summary_text,@error_text,@paused,@created_at,@updated_at,@finished_at)`)
+      .run({
+        id,
+        task_id: data.task_id ?? null,
+        title: data.title || String(data.objective || 'Collaboration Session').slice(0, 90),
+        objective: data.objective || '',
+        workspace: data.workspace ?? null,
+        mode: data.mode || 'collaborative',
+        status: data.status || 'planning',
+        participants_json: j(data.participants || []),
+        plan_json: j(data.plan || {}),
+        memory_ids_json: j(data.memory_ids || []),
+        summary_text: data.summary_text ?? null,
+        error_text: data.error_text ?? null,
+        paused: data.paused ? 1 : 0,
+        created_at: ts,
+        updated_at: ts,
+        finished_at: data.finished_at ?? null,
+      });
+    return this.getSession(id);
+  }
+  getSession(id) {
+    const r = this.db.prepare('SELECT * FROM collab_sessions WHERE id=?').get(id);
+    return r ? this._session(r) : null;
+  }
+  getSessionByTask(taskId) {
+    const r = this.db.prepare('SELECT * FROM collab_sessions WHERE task_id=? ORDER BY created_at DESC LIMIT 1').get(taskId);
+    return r ? this._session(r) : null;
+  }
+  listSessions(limit = 50) {
+    return this.db.prepare('SELECT * FROM collab_sessions ORDER BY updated_at DESC LIMIT ?').all(limit).map(r => this._session(r));
+  }
+  updateSession(id, patch) {
+    const existing = this.getSession(id);
+    if (!existing) return null;
+    const next = { ...existing, ...patch };
+    this.db.prepare(`UPDATE collab_sessions SET task_id=@task_id,title=@title,objective=@objective,workspace=@workspace,mode=@mode,
+      status=@status,participants_json=@participants_json,plan_json=@plan_json,memory_ids_json=@memory_ids_json,
+      summary_text=@summary_text,error_text=@error_text,paused=@paused,updated_at=@updated_at,finished_at=@finished_at WHERE id=@id`)
+      .run({
+        id,
+        task_id: next.task_id ?? null,
+        title: next.title,
+        objective: next.objective,
+        workspace: next.workspace ?? null,
+        mode: next.mode || 'collaborative',
+        status: next.status,
+        participants_json: j(next.participants || []),
+        plan_json: j(next.plan || {}),
+        memory_ids_json: j(next.memory_ids || []),
+        summary_text: next.summary_text ?? null,
+        error_text: next.error_text ?? null,
+        paused: next.paused ? 1 : 0,
+        updated_at: now(),
+        finished_at: next.finished_at ?? null,
+      });
+    return this.getSession(id);
+  }
+  _session(r) {
+    return {
+      ...r,
+      participants: p(r.participants_json, []),
+      plan: p(r.plan_json, {}),
+      memory_ids: p(r.memory_ids_json, []),
+      paused: !!r.paused,
+      participants_json: undefined,
+      plan_json: undefined,
+      memory_ids_json: undefined,
+    };
+  }
+
+  // Collaboration Messages
+  createCollabMessage(data) {
+    const id = data.id || uid('cmsg');
+    const ts = now();
+    this.db.prepare(`INSERT INTO collab_messages(id,session_id,task_id,channel,from_agent_id,to_agent_id,kind,content,metadata_json,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, data.session_id, data.task_id ?? null, data.channel || 'team', data.from_agent_id ?? null, data.to_agent_id ?? null, data.kind || 'message', String(data.content || ''), j(data.metadata || {}), ts);
+    return this.getCollabMessage(id);
+  }
+  getCollabMessage(id) {
+    const r = this.db.prepare('SELECT * FROM collab_messages WHERE id=?').get(id);
+    return r ? { ...r, metadata: p(r.metadata_json, {}), metadata_json: undefined } : null;
+  }
+  listCollabMessages({ session_id, channel, limit = 500 } = {}) {
+    let sql = 'SELECT * FROM collab_messages WHERE 1=1';
+    const args = [];
+    if (session_id) { sql += ' AND session_id=?'; args.push(session_id); }
+    if (channel && channel !== 'all') { sql += ' AND channel=?'; args.push(channel); }
+    sql += ' ORDER BY created_at DESC, rowid DESC LIMIT ?';
+    args.push(limit);
+    return this.db.prepare(sql).all(...args).reverse().map(r => ({ ...r, metadata: p(r.metadata_json, {}), metadata_json: undefined }));
+  }
+
+  // Run Logs (terminal output chunks)
+  appendRunLog(data) {
+    const id = data.id || uid('log');
+    const ts = now();
+    this.db.prepare(`INSERT INTO run_logs(id,run_id,task_id,session_id,agent_id,stream,chunk,seq,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?)`)
+      .run(id, data.run_id, data.task_id ?? null, data.session_id ?? null, data.agent_id ?? null, data.stream || 'stdout', String(data.chunk || ''), Number(data.seq || 0), ts);
+    return { id, run_id: data.run_id, task_id: data.task_id ?? null, session_id: data.session_id ?? null, agent_id: data.agent_id ?? null, stream: data.stream || 'stdout', chunk: String(data.chunk || ''), seq: Number(data.seq || 0), created_at: ts };
+  }
+  listRunLogs({ run_id, session_id, agent_id, limit = 1000 } = {}) {
+    let sql = 'SELECT * FROM run_logs WHERE 1=1';
+    const args = [];
+    if (run_id) { sql += ' AND run_id=?'; args.push(run_id); }
+    if (session_id) { sql += ' AND session_id=?'; args.push(session_id); }
+    if (agent_id) { sql += ' AND agent_id=?'; args.push(agent_id); }
+    sql += ' ORDER BY created_at DESC, rowid DESC LIMIT ?';
+    args.push(limit);
+    return this.db.prepare(sql).all(...args).reverse();
+  }
+  pruneRunLogs(retentionDays = 14) {
+    const days = Number(retentionDays);
+    if (!Number.isFinite(days) || days <= 0) return 0;
+    const cutoff = new Date(Date.now() - days * 86_400_000).toISOString();
+    return Number(this.db.prepare('DELETE FROM run_logs WHERE created_at < ?').run(cutoff).changes || 0);
+  }
+
+  // Workspace Changes / Live Previews
+  recordWorkspaceChange(data) {
+    const id = data.id || uid('chg');
+    const ts = now();
+    this.db.prepare(`INSERT INTO workspace_changes(id,session_id,task_id,agent_id,run_id,file_path,change_type,diff_text,preview_text,created_at)
+      VALUES(?,?,?,?,?,?,?,?,?,?)`)
+      .run(id, data.session_id ?? null, data.task_id ?? null, data.agent_id ?? null, data.run_id ?? null, data.file_path, data.change_type || 'modified', data.diff_text ?? null, data.preview_text ?? null, ts);
+    return this.db.prepare('SELECT * FROM workspace_changes WHERE id=?').get(id);
+  }
+  listWorkspaceChanges({ session_id, task_id, limit = 300 } = {}) {
+    let sql = 'SELECT * FROM workspace_changes WHERE 1=1';
+    const args = [];
+    if (session_id) { sql += ' AND session_id=?'; args.push(session_id); }
+    if (task_id) { sql += ' AND task_id=?'; args.push(task_id); }
+    sql += ' ORDER BY created_at DESC, rowid DESC LIMIT ?';
+    args.push(limit);
+    return this.db.prepare(sql).all(...args);
+  }
+
+  /** Distinct workspaces that sessions/tasks have actually run in (used to scope file previews). */
+  listKnownWorkspaces() {
+    return this.db.prepare(`SELECT workspace FROM collab_sessions WHERE workspace IS NOT NULL
+      UNION SELECT workspace FROM tasks WHERE workspace IS NOT NULL`).all().map(r => r.workspace);
+  }
+
+  // Startup crash recovery
+  recoverInterruptedWork() {
+    const ts = now();
+    const r1 = this.db.prepare(`UPDATE tasks SET status='failed', error_text=COALESCE(error_text, 'Interrupted by server restart'), finished_at=? WHERE status IN ('running','planning')`).run(ts);
+    const r2 = this.db.prepare(`UPDATE task_runs SET status='failed', error_text=COALESCE(error_text, 'Interrupted by server restart'), finished_at=? WHERE status IN ('running','queued')`).run(ts);
+    const r3 = this.db.prepare(`UPDATE collab_sessions SET status='failed', error_text=COALESCE(error_text, 'Interrupted by server restart'), paused=0, finished_at=?, updated_at=? WHERE status IN ('running','planning','paused')`).run(ts, ts);
+    this.db.prepare(`UPDATE agents SET status='idle', current_task=NULL, progress=0, updated_at=? WHERE status='busy'`).run(ts);
+    return { tasks: r1.changes || 0, runs: r2.changes || 0, sessions: r3.changes || 0 };
+  }
+
   stats() {
     const count = (sql) => this.db.prepare(sql).get().n;
     return {
@@ -256,6 +463,8 @@ export class Store {
       clones: count("SELECT COUNT(*) n FROM agents WHERE type='clone'"),
       tasks: count('SELECT COUNT(*) n FROM tasks'),
       runningTasks: count("SELECT COUNT(*) n FROM tasks WHERE status='running'"),
+      sessions: count('SELECT COUNT(*) n FROM collab_sessions'),
+      activeSessions: count("SELECT COUNT(*) n FROM collab_sessions WHERE status IN ('planning','running','paused','awaiting_approval')"),
       memories: count('SELECT COUNT(*) n FROM memories'),
       messages: count('SELECT COUNT(*) n FROM messages'),
     };

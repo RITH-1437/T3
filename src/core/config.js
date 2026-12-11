@@ -9,6 +9,12 @@ export function createDefaultSettings(env = process.env) {
     maxParallelTasks: Number(env.T3_MAX_PARALLEL_TASKS || 3),
     taskTimeoutMs: Number(env.T3_TASK_TIMEOUT_MS || 300000),
     logLevel: env.T3_LOG_LEVEL || 'info',
+    // Let write-capable steps edit files (claude acceptEdits / codex workspace-write / agy accept-edits).
+    agentWriteAccess: String(env.T3_AGENT_WRITE_ACCESS ?? 'true') !== 'false',
+    // Required when listening on a non-loopback host. Open http://host:port/?token=<value> once to sign in.
+    authToken: env.T3_AUTH_TOKEN || '',
+    allowedHosts: String(env.T3_ALLOWED_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean),
+    logRetentionDays: Number(env.T3_LOG_RETENTION_DAYS || 14),
   };
 }
 

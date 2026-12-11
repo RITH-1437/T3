@@ -1,0 +1,1040 @@
+// Live Multi-Agent Collaboration Workspace controller (ES Module)
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const short = (s, n = 160) => { const t = String(s || ''); return t.length > n ? t.slice(0, n) + '...' : t; };
+const fmtClock = (iso) => {
+  if (!iso) return '';
+  try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); } catch { return ''; }
+};
+
+const KIND_LABELS = {
+  user: 'You',
+  plan: 'CEO Plan',
+  assignment: 'Assignment',
+  output: 'Agent Output',
+  finding: 'Finding',
+  question: 'Question',
+  answer: 'Answer',
+  delegation: 'Delegation',
+  review: 'Review / Test',
+  conflict: 'Conflict',
+  decision: 'Decision',
+  control: 'Human Control',
+  system: 'System',
+  summary: 'Final Outcome',
+};
+
+// Messages that should light up the chat button's unread badge while the chat is closed.
+const NOTIFY_KINDS = new Set(['output', 'answer', 'question', 'finding', 'review', 'conflict', 'decision', 'summary', 'delegation']);
+
+export function createCollabController({ api, getState, onGlobalRefresh, onIndicators }) {
+  const collab = {
+    open: false, // is the floating chat panel visible
+    unreadWhileClosed: 0,
+    sessions: [],
+    activeSessionId: null,
+    activeSession: null,
+    channel: 'team', // 'team' | 'agent:<id>'
+    filterKind: 'all',
+    rightTab: 'graph', // 'graph' | 'terminal' | 'preview' | 'brain'
+    terminalAgentFilter: 'all',
+    terminalAutoScroll: true,
+    selectedChangeId: null,
+    previewMode: 'diff', // 'diff' | 'code' | 'render'
+    composerNewMode: false,
+    unreadByChannel: new Map(),
+    liveStreamSnippets: new Map(), // agentId -> { text, updatedAt }
+    ws: null,
+    wsConnected: false,
+  };
+
+  const $ = (id) => document.getElementById(id);
+
+  const pendingRenders = new Set();
+  function scheduleRender(fn) {
+    if (pendingRenders.has(fn)) return;
+    pendingRenders.add(fn);
+    requestAnimationFrame(() => { pendingRenders.delete(fn); fn(); });
+  }
+
+  function emitIndicators() {
+    const busy = (getState().agents || []).some(a => a.status === 'busy');
+    onIndicators?.({ unread: collab.open ? 0 : collab.unreadWhileClosed, busy, open: collab.open });
+  }
+
+  function setOpen(open) {
+    collab.open = !!open;
+    if (collab.open) {
+      collab.unreadWhileClosed = 0;
+      renderAll();
+    }
+    emitIndicators();
+  }
+
+  function agentLabel(id) {
+    if (!id) return 'Team';
+    if (id === 't3') return 'CEO T3';
+    if (id === 'user') return 'You';
+    const found = (getState().agents || []).find(a => a.id === id);
+    return found ? found.name : id;
+  }
+
+  function agentColor(id) {
+    if (id === 't3') return '#d7a86e';
+    if (id === 'user') return '#8ec7df';
+    const base = String(id || '').split('-')[0];
+    const map = { codex: '#4fd1a5', claude: '#e7b06a', agy: '#8fa2ff' };
+    return map[base] || '#9aa6b2';
+  }
+
+  function statusBadge(status) {
+    const s = String(status || '').toLowerCase();
+    if (['idle', 'completed', 'online', 'pass'].includes(s)) return `<span class="badge badge-ok">${esc(s)}</span>`;
+    if (['busy', 'running', 'planning', 'pending', 'queued', 'paused', 'awaiting_approval'].includes(s)) return `<span class="badge badge-warn">${esc(s)}</span>`;
+    if (['error', 'failed', 'missing', 'offline', 'cancelled', 'stopped', 'fail'].includes(s)) return `<span class="badge badge-bad">${esc(s)}</span>`;
+    return `<span class="badge badge-muted">${esc(s || 'idle')}</span>`; // includes 'skipped'
+  }
+
+  async function loadSessions(autoSelect = true) {
+    const list = await api('/api/sessions');
+    collab.sessions = Array.isArray(list) ? list : [];
+    if (autoSelect && !collab.activeSessionId && collab.sessions.length > 0) {
+      collab.activeSessionId = collab.sessions[0].id;
+    }
+    renderSessionSelector();
+    renderSessionHistory();
+    if (collab.activeSessionId) {
+      await loadActiveSession(collab.activeSessionId);
+    } else {
+      renderAll();
+    }
+  }
+
+  async function loadActiveSession(sessionId) {
+    if (!sessionId) {
+      collab.activeSession = null;
+      collab.activeSessionId = null;
+      renderAll();
+      return;
+    }
+    try {
+      const data = await api(`/api/sessions/${encodeURIComponent(sessionId)}`);
+      collab.activeSessionId = data.id;
+      collab.activeSession = data;
+      collab.composerNewMode = false;
+      renderAll();
+    } catch (e) {
+      console.error('[collab] loadActiveSession error', e);
+    }
+  }
+
+  function renderSessionSelector() {
+    const sel = $('collabSessionSelect');
+    if (!sel) return;
+    const opts = ['<option value="">+ New Collaboration Session</option>'];
+    for (const s of collab.sessions) {
+      opts.push(`<option value="${esc(s.id)}">[${esc(s.status)}] ${esc(short(s.title || s.objective, 56))}</option>`);
+    }
+    sel.innerHTML = opts.join('');
+    sel.value = collab.composerNewMode ? '' : (collab.activeSessionId || '');
+  }
+
+  function renderSessionHistory() {
+    const el = $('collabHistoryList');
+    if (!el) return;
+    if (!collab.sessions.length) {
+      el.innerHTML = '<div class="empty-mini">No past sessions yet.</div>';
+      return;
+    }
+    el.innerHTML = collab.sessions.slice(0, 15).map(s => `
+      <button type="button" class="history-item ${s.id === collab.activeSessionId && !collab.composerNewMode ? 'active' : ''}" data-collab-session="${esc(s.id)}">
+        <div class="history-top">
+          <span class="history-title">${esc(short(s.title || s.objective, 40))}</span>
+          <span class="history-status st-${esc(s.status)}">${esc(s.status)}</span>
+        </div>
+        <div class="history-meta">${esc(s.mode || 'collaborative')} · ${esc(fmtClock(s.updated_at || s.created_at))}</div>
+      </button>
+    `).join('');
+  }
+
+  function renderHeaderControls() {
+    const s = collab.activeSession;
+    const statusEl = $('collabSessionStatus');
+    const progText = $('collabProgressText');
+    const progFill = $('collabProgressFill');
+    const wsBadge = $('collabWorkspaceDisplay');
+
+    const steps = Array.isArray(s?.plan?.steps) ? s.plan.steps : [];
+    const doneCount = steps.filter(st => ['completed', 'failed', 'cancelled', 'skipped'].includes(st.status)).length;
+    const pct = steps.length ? Math.round((doneCount / steps.length) * 100) : 0;
+
+    if (statusEl) statusEl.innerHTML = s ? statusBadge(s.status) : '<span class="badge badge-live">READY</span>';
+    if (progText) progText.textContent = s ? `${doneCount}/${steps.length} steps (${pct}%)` : 'Submit a task to start';
+    if (progFill) progFill.style.width = `${s ? pct : 0}%`;
+    if (wsBadge) wsBadge.textContent = short(s?.workspace || getState().settings?.workspaceRoot || '-', 54);
+
+    const isRunning = s && ['running', 'planning'].includes(s.status);
+    const isPaused = s && (s.paused || s.status === 'paused');
+    const isAwaiting = s && s.status === 'awaiting_approval';
+
+    const pauseBtn = $('collabPauseBtn');
+    const resumeBtn = $('collabResumeBtn');
+    const stopBtn = $('collabStopBtn');
+    const approveBtn = $('collabApproveBtn');
+    const redirectBtn = $('collabRedirectToggleBtn');
+
+    if (pauseBtn) { pauseBtn.style.display = isRunning && !isPaused ? '' : 'none'; }
+    if (resumeBtn) { resumeBtn.style.display = isPaused ? '' : 'none'; }
+    if (approveBtn) { approveBtn.style.display = isAwaiting ? '' : 'none'; }
+    if (stopBtn) { stopBtn.disabled = !(isRunning || isPaused || isAwaiting); }
+    if (redirectBtn) { redirectBtn.disabled = !s; }
+
+    // Update redirect target selector
+    const redirTarget = $('collabRedirectTarget');
+    if (redirTarget) {
+      const cur = redirTarget.value;
+      const agents = getState().agents || [];
+      redirTarget.innerHTML = `<option value="">Entire Team (via CEO T3)</option>` +
+        agents.map(a => `<option value="${esc(a.id)}">@${esc(a.id)} (${esc(a.name)})</option>`).join('');
+      redirTarget.value = cur;
+    }
+  }
+
+  function renderTeamRail() {
+    const el = $('collabTeamRoster');
+    if (!el) return;
+    const agents = getState().agents || [];
+    const teamUnread = collab.unreadByChannel.get('team') || 0;
+
+    const items = [];
+    items.push(`
+      <button type="button" class="channel-item ${collab.channel === 'team' ? 'active' : ''}" data-collab-channel="team">
+        <div class="channel-avatar" style="background:#d7a86e;color:#111">#</div>
+        <div class="channel-body">
+          <div class="channel-row">
+            <span class="channel-name">Team Chat</span>
+            ${teamUnread ? `<span class="unread-pill">${teamUnread}</span>` : '<span class="channel-tag">GLOBAL</span>'}
+          </div>
+          <div class="channel-sub">CEO T3 + all agents & clones</div>
+        </div>
+      </button>
+    `);
+
+    for (const a of agents) {
+      const ch = `agent:${a.id}`;
+      const unread = collab.unreadByChannel.get(ch) || 0;
+      const isBusy = a.status === 'busy';
+      const dotCls = a.status === 'offline' ? 'dot-bad' : (isBusy ? 'dot-busy' : 'dot-ok');
+      const liveSnippet = collab.liveStreamSnippets.get(a.id)?.text;
+      const subText = isBusy
+        ? (a.current_task || short(liveSnippet || 'Working...', 38))
+        : (a.status === 'offline' ? 'CLI not detected' : `${a.type === 'clone' ? 'shadow clone' : 'ready'} · ${a.status}`);
+
+      items.push(`
+        <div class="channel-wrap ${collab.channel === ch ? 'active' : ''}">
+          <button type="button" class="channel-item ${collab.channel === ch ? 'active' : ''}" data-collab-channel="${esc(ch)}">
+            <div class="channel-avatar" style="background:${agentColor(a.id)};color:#111">${esc(a.name.slice(0, 2).toUpperCase())}</div>
+            <div class="channel-body">
+              <div class="channel-row">
+                <span class="channel-name"><span class="dot ${dotCls}"></span> ${esc(a.name)}</span>
+                ${unread ? `<span class="unread-pill">${unread}</span>` : (a.type === 'clone' ? '<span class="channel-tag clone">CLONE</span>' : '')}
+              </div>
+              <div class="channel-sub">${esc(short(subText, 44))}</div>
+              ${isBusy ? `<div class="mini-progress"><div class="mini-progress-fill" style="width:${Math.max(8, a.progress || 15)}%"></div></div>` : ''}
+            </div>
+          </button>
+          ${isBusy ? `<button type="button" class="channel-stop-btn" title="Stop ${esc(a.name)}" data-collab-stop-agent="${esc(a.id)}">■</button>` : ''}
+        </div>
+      `);
+    }
+
+    el.innerHTML = items.join('');
+
+    // Populate composer agent chips
+    const chips = $('collabAgentChips');
+    if (chips && !chips.dataset.bound) {
+      renderComposerAgentChips();
+    }
+  }
+
+  function renderComposerAgentChips() {
+    const chips = $('collabAgentChips');
+    if (!chips) return;
+    const prevChecked = new Set([...chips.querySelectorAll('input:checked')].map(i => i.value));
+    const originals = (getState().agents || []).filter(a => a.type === 'original');
+    chips.innerHTML = originals.map(a => `
+      <label class="agent-chip ${a.status === 'offline' ? 'offline' : ''}">
+        <input type="checkbox" name="collabAgent" value="${esc(a.id)}" ${prevChecked.has(a.id) ? 'checked' : ''} />
+        <span class="dot ${a.status === 'offline' ? 'dot-bad' : 'dot-ok'}"></span>
+        <span>${esc(a.name)}</span>
+      </label>
+    `).join('');
+  }
+
+  function renderChatStream() {
+    const header = $('collabChannelTitle');
+    const sub = $('collabChannelSub');
+    const backBtn = $('collabBackTeamBtn');
+    const stream = $('collabMessages');
+    const composerInput = $('collabComposerInput');
+    const submitBtn = $('collabComposerSubmit');
+
+    if (collab.channel === 'team') {
+      if (header) header.textContent = '# Team Chat';
+      if (sub) sub.textContent = collab.activeSession && !collab.composerNewMode
+        ? `Mission: ${short(collab.activeSession.objective, 90)}`
+        : 'Submit a task to CEO T3 to launch real-time multi-agent collaboration.';
+      if (backBtn) backBtn.style.display = 'none';
+      if (composerInput) {
+        composerInput.placeholder = collab.activeSession && !collab.composerNewMode
+          ? 'Message team, redirect CEO T3, or @codex / @claude / @agy directly...'
+          : 'Describe your task for CEO T3 (e.g. Audit this project, fix bugs, add tests, and summarize)...';
+      }
+      if (submitBtn) submitBtn.textContent = (collab.activeSession && !collab.composerNewMode) ? 'Send' : 'Launch Team';
+    } else {
+      const aid = collab.channel.slice('agent:'.length);
+      if (header) header.textContent = `@${aid} — ${agentLabel(aid)}`;
+      if (sub) sub.textContent = `Direct individual conversation with ${agentLabel(aid)} (shared second brain active)`;
+      if (backBtn) backBtn.style.display = '';
+      if (composerInput) composerInput.placeholder = `Send a direct instruction or question to ${agentLabel(aid)}...`;
+      if (submitBtn) submitBtn.textContent = `Send to ${agentLabel(aid)}`;
+    }
+
+    if (!stream) return;
+
+    if (!collab.activeSession || collab.composerNewMode) {
+      stream.innerHTML = `
+        <div class="collab-welcome">
+          <div class="welcome-badge">CEO T3 LIVE COLLABORATION WORKSPACE</div>
+          <h3>One task. An entire live AI engineering team.</h3>
+          <p>Submit a task below and CEO T3 will analyze it, recall Shared Second Brain knowledge, assign Codex, Claude Code, Antigravity, and shadow clones to audit, implement, cross-review, and test collaboratively in real time.</p>
+          <div class="welcome-prompts">
+            <button type="button" class="template-chip" data-collab-tpl="Audit this repository, identify concrete bugs or architecture gaps, implement safe fixes, run tests, and summarize the verified outcome.">Full Audit + Fix + Test</button>
+            <button type="button" class="template-chip" data-collab-tpl="Analyze the codebase architecture in parallel across agents, document key modules and risks, and save reusable findings to Shared Brain.">Parallel Architecture Audit</button>
+            <button type="button" class="template-chip" data-collab-tpl="Review recent changes, write unit tests for edge cases, verify test passes, and consolidate a release readiness report.">Cross-Review & QA Suite</button>
+          </div>
+        </div>`;
+      renderLiveBanner();
+      return;
+    }
+
+    const allMsgs = collab.activeSession.messages || [];
+    let filtered = allMsgs.filter(m => {
+      if (collab.channel === 'team') return (m.channel || 'team') === 'team';
+      const aid = collab.channel.slice('agent:'.length);
+      return m.channel === collab.channel || m.from_agent_id === aid || m.to_agent_id === aid;
+    });
+
+    if (collab.filterKind === 'plans') {
+      filtered = filtered.filter(m => ['plan', 'decision', 'summary', 'assignment', 'control'].includes(m.kind));
+    } else if (collab.filterKind === 'qa') {
+      filtered = filtered.filter(m => ['question', 'answer', 'review', 'delegation'].includes(m.kind));
+    } else if (collab.filterKind === 'findings') {
+      filtered = filtered.filter(m => ['finding', 'conflict'].includes(m.kind));
+    }
+
+    if (!filtered.length) {
+      stream.innerHTML = '<div class="empty">No messages in this channel yet.</div>';
+      renderLiveBanner();
+      return;
+    }
+
+    const wasNearBottom = (stream.scrollHeight - stream.scrollTop - stream.clientHeight) < 120;
+    stream.innerHTML = filtered.map(m => renderMessageBubble(m)).join('');
+    if (wasNearBottom) stream.scrollTop = stream.scrollHeight;
+    renderLiveBanner();
+  }
+
+  function renderMessageBubble(m) {
+    const from = m.from_agent_id || 'system';
+    const to = m.to_agent_id;
+    const isUser = from === 'user';
+    const kind = m.kind || 'message';
+    const kindLabel = KIND_LABELS[kind] || kind;
+    const color = agentColor(from);
+    const meta = m.metadata || {};
+
+    const chips = [];
+    if (meta.phase) chips.push(`<span class="msg-chip">${esc(meta.phase)}</span>`);
+    if (meta.isolated) chips.push(`<span class="msg-chip chip-ok">isolated worktree</span>`);
+    if (meta.changesCount > 0) chips.push(`<span class="msg-chip chip-accent" data-collab-open-tab="preview">${meta.changesCount} file change(s)</span>`);
+    if (meta.runId) chips.push(`<button type="button" class="msg-chip-btn" data-collab-inspect-run="${esc(meta.runId)}" data-collab-inspect-agent="${esc(from)}">Terminal</button>`);
+    if (Array.isArray(meta.testResults) && meta.testResults.length) {
+      for (const tr of meta.testResults) {
+        chips.push(`<span class="msg-chip ${tr.status === 'PASS' ? 'chip-ok' : 'chip-bad'}">TEST ${esc(tr.status)}</span>`);
+      }
+    }
+
+    return `
+      <div class="chat-msg kind-${esc(kind)} ${isUser ? 'from-user' : ''}">
+        <div class="chat-msg-avatar" style="background:${color};color:#111">${esc(agentLabel(from).slice(0, 2).toUpperCase())}</div>
+        <div class="chat-msg-body">
+          <div class="chat-msg-head">
+            <span class="chat-msg-from">${esc(agentLabel(from))}</span>
+            ${to ? `<span class="chat-msg-arrow">→</span><span class="chat-msg-to">${esc(agentLabel(to))}</span>` : ''}
+            <span class="chat-kind-tag kind-tag-${esc(kind)}">${esc(kindLabel)}</span>
+            <span class="chat-msg-time">${esc(fmtClock(m.created_at))}</span>
+          </div>
+          <div class="chat-msg-content">${esc(m.content)}</div>
+          ${chips.length ? `<div class="chat-msg-meta">${chips.join('')}</div>` : ''}
+        </div>
+      </div>
+    `;
+  }
+
+  function renderLiveBanner() {
+    const el = $('collabLiveBanner');
+    if (!el) return;
+    const busyAgents = (getState().agents || []).filter(a => a.status === 'busy');
+    if (!busyAgents.length) {
+      el.style.display = 'none';
+      el.innerHTML = '';
+      return;
+    }
+    el.style.display = 'flex';
+    el.innerHTML = `
+      <span class="live-pulse-dot"></span>
+      <span class="live-banner-text">
+        <strong>${busyAgents.map(a => esc(a.name)).join(', ')}</strong> working live
+        ${(() => {
+          const snip = collab.liveStreamSnippets.get(busyAgents[0].id)?.text;
+          return snip ? ` — <code>${esc(short(snip.replace(/\s+/g, ' ').trim(), 75))}</code>` : '';
+        })()}
+      </span>
+    `;
+  }
+
+  function renderRightPane() {
+    document.querySelectorAll('[data-collab-tab]').forEach(btn => {
+      btn.classList.toggle('active', btn.dataset.collabTab === collab.rightTab);
+    });
+    document.querySelectorAll('.inspector-pane').forEach(p => {
+      p.classList.toggle('active', p.id === `collab-pane-${collab.rightTab}`);
+    });
+
+    if (collab.rightTab === 'graph') renderTaskGraph();
+    if (collab.rightTab === 'terminal') renderTerminal();
+    if (collab.rightTab === 'preview') renderPreview();
+    if (collab.rightTab === 'brain') renderSessionBrain();
+  }
+
+  function renderTaskGraph() {
+    const el = $('collabTaskGraph');
+    if (!el) return;
+    const steps = collab.activeSession?.plan?.steps || [];
+    if (!steps.length) {
+      el.innerHTML = '<div class="empty">No active plan yet. Submit a task to visualize parallel agents and dependencies.</div>';
+      return;
+    }
+
+    const phasesOrder = ['audit', 'implement', 'review', 'consolidate'];
+    const grouped = new Map();
+    for (const st of steps) {
+      const ph = st.phase || (st.kind === 'consolidate' ? 'consolidate' : 'implement');
+      if (!grouped.has(ph)) grouped.set(ph, []);
+      grouped.get(ph).push(st);
+    }
+
+    const orderedPhases = [
+      ...phasesOrder.filter(p => grouped.has(p)),
+      ...[...grouped.keys()].filter(p => !phasesOrder.includes(p)),
+    ];
+
+    const phaseTitles = {
+      audit: '1. Audit & Discovery',
+      implement: '2. Parallel Implementation',
+      review: '3. Cross-Review & Testing',
+      consolidate: '4. CEO T3 Consolidation',
+    };
+
+    el.innerHTML = orderedPhases.map((ph, idx) => {
+      const list = grouped.get(ph) || [];
+      return `
+        <div class="graph-phase">
+          <div class="graph-phase-head">
+            <span class="graph-phase-title">${esc(phaseTitles[ph] || ph)}</span>
+            <span class="graph-phase-count">${list.filter(s => s.status === 'completed').length}/${list.length}</span>
+          </div>
+          <div class="graph-nodes ${list.length > 1 ? 'parallel' : ''}">
+            ${list.map(st => {
+              const runId = st.result?.runId;
+              const pct = st.status === 'completed' ? 100 : (st.status === 'running' ? Math.max(20, st.progress || 35) : 0);
+              return `
+                <div class="graph-node st-${esc(st.status || 'pending')}">
+                  <div class="graph-node-top">
+                    <span class="graph-agent-tag" style="border-color:${agentColor(st.agentId)}">
+                      <span class="dot" style="background:${agentColor(st.agentId)}"></span>
+                      ${esc(agentLabel(st.agentId))}
+                    </span>
+                    ${statusBadge(st.status || 'pending')}
+                  </div>
+                  <div class="graph-node-title">${esc(st.title || st.kind)}</div>
+                  <div class="graph-node-meta">
+                    <span>${esc(st.role || st.kind)}</span>
+                    ${st.isolate ? '<span>isolated</span>' : ''}
+                    ${st.dependsOn?.length ? `<span>deps: ${st.dependsOn.length}</span>` : ''}
+                    ${st.result?.changesCount ? `<span>${st.result.changesCount} file(s)</span>` : ''}
+                  </div>
+                  <div class="mini-progress"><div class="mini-progress-fill" style="width:${pct}%"></div></div>
+                  ${runId ? `<div class="graph-node-actions"><button type="button" class="link-btn" data-collab-inspect-run="${esc(runId)}" data-collab-inspect-agent="${esc(st.agentId)}">Inspect output</button></div>` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+          ${idx < orderedPhases.length - 1 ? '<div class="graph-connector">↓</div>' : ''}
+        </div>
+      `;
+    }).join('');
+  }
+
+  function renderTerminal() {
+    const out = $('collabTerminalOut');
+    const filterSel = $('collabTerminalAgentFilter');
+    if (!out) return;
+
+    const logs = collab.activeSession?.logs || [];
+    if (filterSel) {
+      const agentsInLogs = [...new Set(logs.map(l => l.agent_id).filter(Boolean))];
+      const cur = collab.terminalAgentFilter;
+      filterSel.innerHTML = `<option value="all">All Agents (${logs.length})</option>` +
+        agentsInLogs.map(aid => `<option value="${esc(aid)}">${esc(agentLabel(aid))}</option>`).join('');
+      filterSel.value = agentsInLogs.includes(cur) ? cur : 'all';
+    }
+
+    const visible = collab.terminalAgentFilter === 'all'
+      ? logs
+      : logs.filter(l => l.agent_id === collab.terminalAgentFilter);
+
+    if (!visible.length) {
+      out.innerHTML = '<div class="term-empty">Waiting for real CLI process output...</div>';
+      return;
+    }
+
+    out.innerHTML = visible.slice(-400).map(l => `
+      <div class="term-line stream-${esc(l.stream || 'stdout')}">
+        <span class="term-meta">[${esc(fmtClock(l.created_at))}] <strong style="color:${agentColor(l.agent_id)}">${esc(l.agent_id || 'sys')}</strong></span>
+        <span class="term-chunk">${esc(l.chunk)}</span>
+      </div>
+    `).join('');
+
+    if (collab.terminalAutoScroll) out.scrollTop = out.scrollHeight;
+  }
+
+  function renderUnifiedDiff(diffText) {
+    if (!diffText) return '<div class="empty-mini">No diff text available.</div>';
+    return `<pre class="diff-view">${String(diffText).split(/\r?\n/).map(line => {
+      let cls = 'diff-ctx';
+      if (line.startsWith('+++') || line.startsWith('---')) cls = 'diff-hdr';
+      else if (line.startsWith('@@')) cls = 'diff-hunk';
+      else if (line.startsWith('+')) cls = 'diff-add';
+      else if (line.startsWith('-')) cls = 'diff-del';
+      return `<span class="${cls}">${esc(line)}</span>`;
+    }).join('\n')}</pre>`;
+  }
+
+  function renderPreview() {
+    const listEl = $('collabChangesList');
+    const detailEl = $('collabChangeDetail');
+    const testsEl = $('collabTestSummary');
+    if (!listEl || !detailEl) return;
+
+    const changes = collab.activeSession?.changes || [];
+    const msgs = collab.activeSession?.messages || [];
+    const testBadges = [];
+    for (const m of msgs) {
+      if (Array.isArray(m.metadata?.testResults)) {
+        for (const t of m.metadata.testResults) {
+          testBadges.push({ agent: m.from_agent_id, ...t });
+        }
+      }
+    }
+
+    if (testsEl) {
+      testsEl.innerHTML = testBadges.length
+        ? `<div class="test-verdict-list">${testBadges.map(t => `<div class="test-verdict st-${esc(t.status.toLowerCase())}"><strong>[${esc(t.status)}]</strong> ${esc(agentLabel(t.agent))}: ${esc(t.summary)}</div>`).join('')}</div>`
+        : '<div class="empty-mini">No test verdicts reported yet.</div>';
+    }
+
+    if (!changes.length) {
+      listEl.innerHTML = '<div class="empty-mini">No workspace file modifications detected yet.</div>';
+      detailEl.innerHTML = '<div class="empty-mini">File diffs and live code/HTML previews appear here as agents edit files.</div>';
+      return;
+    }
+
+    if (!collab.selectedChangeId || !changes.some(c => c.id === collab.selectedChangeId)) {
+      collab.selectedChangeId = changes[0].id;
+    }
+
+    listEl.innerHTML = changes.map(c => `
+      <button type="button" class="change-item ${c.id === collab.selectedChangeId ? 'active' : ''}" data-collab-change="${esc(c.id)}">
+        <span class="chg-type chg-${esc(c.change_type)}">${esc(c.change_type.slice(0, 3).toUpperCase())}</span>
+        <span class="chg-path">${esc(c.file_path)}</span>
+        <span class="chg-agent">${esc(c.agent_id || '')}</span>
+      </button>
+    `).join('');
+
+    const sel = changes.find(c => c.id === collab.selectedChangeId);
+    if (!sel) return;
+
+    const isHtml = /\.html?$/i.test(sel.file_path || '');
+    const modeButtons = `
+      <div class="preview-toolbar">
+        <span class="preview-file-name">${esc(sel.file_path)}</span>
+        <div class="preview-mode-btns">
+          <button type="button" class="btn btn-ghost btn-sm ${collab.previewMode === 'diff' ? 'active-pill' : ''}" data-collab-preview-mode="diff">Diff</button>
+          <button type="button" class="btn btn-ghost btn-sm ${collab.previewMode === 'code' ? 'active-pill' : ''}" data-collab-preview-mode="code">File Content</button>
+          ${isHtml ? `<button type="button" class="btn btn-ghost btn-sm ${collab.previewMode === 'render' ? 'active-pill' : ''}" data-collab-preview-mode="render">Live HTML</button>` : ''}
+        </div>
+      </div>
+    `;
+
+    if (collab.previewMode === 'render' && isHtml && sel.preview_text) {
+      detailEl.innerHTML = `${modeButtons}<iframe class="preview-iframe" sandbox="allow-scripts" srcdoc="${esc(sel.preview_text)}"></iframe>`;
+    } else if (collab.previewMode === 'code') {
+      detailEl.innerHTML = `${modeButtons}<pre class="pre preview-code">${esc(sel.preview_text || '(File deleted or binary)')}</pre>`;
+    } else {
+      detailEl.innerHTML = `${modeButtons}${renderUnifiedDiff(sel.diff_text)}`;
+    }
+  }
+
+  function renderSessionBrain() {
+    const el = $('collabBrainList');
+    if (!el) return;
+    const recalled = collab.activeSession?.memories || [];
+    const recentGlobal = (getState().memories || []).slice(0, 12);
+    const seen = new Set();
+    const combined = [];
+    for (const m of [...recalled, ...recentGlobal]) {
+      if (!m || seen.has(m.id)) continue;
+      seen.add(m.id);
+      combined.push({ ...m, _recalled: recalled.some(r => r.id === m.id) });
+    }
+    if (!combined.length) {
+      el.innerHTML = '<div class="empty-mini">No shared memories yet. Findings and decisions from agents are automatically stored here.</div>';
+      return;
+    }
+    el.innerHTML = combined.map(m => `
+      <div class="brain-mini-card">
+        <div class="brain-mini-top">
+          <span class="brain-mini-title">${esc(m.title)}</span>
+          <span class="memory-cat">${esc(m.category)}</span>
+        </div>
+        <div class="brain-mini-body">${esc(short(m.content, 240))}</div>
+        <div class="brain-mini-meta">
+          ${m._recalled ? '<span class="msg-chip chip-accent">recalled</span>' : ''}
+          <span>source: ${esc(m.source_type)}:${esc(m.source_id || 'system')}</span>
+        </div>
+      </div>
+    `).join('');
+  }
+
+  function renderAll() {
+    renderSessionSelector();
+    renderSessionHistory();
+    renderHeaderControls();
+    renderTeamRail();
+    renderChatStream();
+    renderRightPane();
+  }
+
+  // Handle real-time WebSocket / SSE events incrementally (zero full-page flicker!)
+  function handleLiveEvent(evt) {
+    if (!evt || !evt.event) return;
+    const { event, payload } = evt;
+
+    if (event === 'agent:update' && payload) {
+      const agents = getState().agents || [];
+      if (payload.removed) {
+        const idx = agents.findIndex(a => a.id === payload.id);
+        if (idx >= 0) agents.splice(idx, 1);
+      } else if (payload.id) {
+        const idx = agents.findIndex(a => a.id === payload.id);
+        if (idx >= 0) agents[idx] = { ...agents[idx], ...payload };
+        else agents.push(payload);
+      }
+      renderTeamRail();
+      renderComposerAgentChips();
+      renderLiveBanner();
+      emitIndicators();
+      return;
+    }
+
+    if (event === 'session:update' && payload) {
+      const idx = collab.sessions.findIndex(s => s.id === payload.id);
+      if (idx >= 0) collab.sessions[idx] = { ...collab.sessions[idx], ...payload };
+      else collab.sessions.unshift(payload);
+
+      if (collab.activeSessionId === payload.id && collab.activeSession) {
+        collab.activeSession = { ...collab.activeSession, ...payload };
+        renderHeaderControls();
+        renderTaskGraph();
+      }
+      renderSessionSelector();
+      renderSessionHistory();
+      return;
+    }
+
+    if (event === 'step:update' && payload) {
+      if (collab.activeSession && collab.activeSessionId === payload.sessionId) {
+        const steps = collab.activeSession.plan?.steps || [];
+        const idx = steps.findIndex(s => s.id === payload.step?.id);
+        if (idx >= 0) steps[idx] = payload.step;
+        renderHeaderControls();
+        renderTaskGraph();
+      }
+      return;
+    }
+
+    if (event === 'collab:message' && payload) {
+      if (collab.activeSession && collab.activeSessionId === payload.session_id) {
+        if (!collab.activeSession.messages) collab.activeSession.messages = [];
+        if (!collab.activeSession.messages.some(m => m.id === payload.id)) {
+          collab.activeSession.messages.push(payload);
+          if (!collab.open && payload.from_agent_id !== 'user' && NOTIFY_KINDS.has(payload.kind)) {
+            collab.unreadWhileClosed++;
+            emitIndicators();
+          }
+        }
+        const ch = payload.channel || 'team';
+        if (ch !== collab.channel) {
+          collab.unreadByChannel.set(ch, (collab.unreadByChannel.get(ch) || 0) + 1);
+          renderTeamRail();
+        } else {
+          scheduleRender(renderChatStream);
+        }
+        if (collab.rightTab === 'preview' && payload.metadata?.testResults?.length) scheduleRender(renderPreview);
+      }
+      return;
+    }
+
+    if (event === 'run:output' && payload) {
+      if (payload.agent_id && payload.chunk) {
+        collab.liveStreamSnippets.set(payload.agent_id, { text: payload.chunk, updatedAt: Date.now() });
+        scheduleRender(renderLiveBanner);
+      }
+      if (collab.activeSession && collab.activeSessionId === payload.session_id) {
+        if (!collab.activeSession.logs) collab.activeSession.logs = [];
+        collab.activeSession.logs.push(payload);
+        if (collab.activeSession.logs.length > 1500) collab.activeSession.logs.shift();
+        if (collab.rightTab === 'terminal' && collab.open) scheduleRender(renderTerminal);
+      }
+      return;
+    }
+
+    if (event === 'workspace:change' && payload) {
+      if (collab.activeSession && collab.activeSessionId === payload.session_id) {
+        if (!collab.activeSession.changes) collab.activeSession.changes = [];
+        collab.activeSession.changes.unshift(payload);
+        if (collab.rightTab === 'preview') scheduleRender(renderPreview);
+      }
+      return;
+    }
+
+    if (event === 'memory:created' && payload?.memory) {
+      const mems = getState().memories || [];
+      if (!mems.some(m => m.id === payload.memory.id)) mems.unshift(payload.memory);
+      if (collab.rightTab === 'brain') renderSessionBrain();
+    }
+  }
+
+  function connectWebSocket(onStatusChange) {
+    const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
+    const wsUrl = `${proto}//${location.host}/ws`;
+    let retryTimer = null;
+    let retryDelay = 1000;
+
+    function open() {
+      try {
+        const ws = new WebSocket(wsUrl);
+        collab.ws = ws;
+        ws.onopen = () => {
+          retryDelay = 1000;
+          collab.wsConnected = true;
+          onStatusChange?.('ws', true);
+        };
+        ws.onmessage = (ev) => {
+          try {
+            const parsed = JSON.parse(ev.data);
+            if (parsed.event === 'hello' || parsed.event === 'pong') return;
+            handleLiveEvent(parsed);
+            if (['task:update', 'session:update', 'agent:update', 'memory:created'].includes(parsed.event)) {
+              onGlobalRefresh?.(parsed);
+            }
+          } catch {}
+        };
+        ws.onclose = () => {
+          collab.wsConnected = false;
+          onStatusChange?.('ws', false);
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(open, retryDelay);
+          retryDelay = Math.min(15000, retryDelay * 2); // back off while the server is down
+        };
+        ws.onerror = () => {
+          try { ws.close(); } catch {}
+        };
+      } catch {
+        collab.wsConnected = false;
+        onStatusChange?.('ws', false);
+      }
+    }
+    open();
+  }
+
+  function bindEvents() {
+    $('collabSessionSelect')?.addEventListener('change', async (e) => {
+      const val = e.target.value;
+      if (!val) {
+        collab.composerNewMode = true;
+        collab.channel = 'team';
+        renderAll();
+        $('collabComposerInput')?.focus();
+      } else {
+        collab.composerNewMode = false;
+        await loadActiveSession(val);
+      }
+    });
+
+    $('collabNewSessionBtn')?.addEventListener('click', () => {
+      collab.composerNewMode = true;
+      collab.channel = 'team';
+      renderAll();
+      $('collabComposerInput')?.focus();
+    });
+
+    $('collabBackTeamBtn')?.addEventListener('click', () => {
+      collab.channel = 'team';
+      collab.unreadByChannel.set('team', 0);
+      renderTeamRail();
+      renderChatStream();
+    });
+
+    $('collabPauseBtn')?.addEventListener('click', async () => {
+      if (!collab.activeSessionId) return;
+      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/pause`, { method: 'POST', body: '{}' });
+    });
+
+    $('collabResumeBtn')?.addEventListener('click', async () => {
+      if (!collab.activeSessionId) return;
+      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/resume`, { method: 'POST', body: '{}' });
+    });
+
+    $('collabStopBtn')?.addEventListener('click', async () => {
+      if (!collab.activeSessionId) return;
+      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/stop`, { method: 'POST', body: JSON.stringify({ reason: 'Stopped by user from Live Chat' }) });
+    });
+
+    $('collabApproveBtn')?.addEventListener('click', async () => {
+      if (!collab.activeSessionId) return;
+      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/approve`, { method: 'POST', body: '{}' });
+    });
+
+    $('collabRedirectToggleBtn')?.addEventListener('click', () => {
+      const bar = $('collabRedirectBar');
+      if (!bar) return;
+      bar.style.display = bar.style.display === 'none' || !bar.style.display ? 'flex' : 'none';
+      if (bar.style.display === 'flex') $('collabRedirectInput')?.focus();
+    });
+
+    $('collabRedirectForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (!collab.activeSessionId) return;
+      const instruction = $('collabRedirectInput').value.trim();
+      if (!instruction) return;
+      const targetAgentId = $('collabRedirectTarget').value || null;
+      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/redirect`, {
+        method: 'POST',
+        body: JSON.stringify({ instruction, targetAgentId }),
+      });
+      $('collabRedirectInput').value = '';
+      $('collabRedirectBar').style.display = 'none';
+    });
+
+    $('collabQuickCloneBtn')?.addEventListener('click', async () => {
+      const originals = (getState().agents || []).filter(a => a.type === 'original' && a.status !== 'offline');
+      const parent = originals[0]?.id || 'codex';
+      await api('/api/clones', { method: 'POST', body: JSON.stringify({ parentId: parent }) });
+      onGlobalRefresh?.({ event: 'agent:update' });
+    });
+
+    $('collabTerminalAgentFilter')?.addEventListener('change', (e) => {
+      collab.terminalAgentFilter = e.target.value;
+      renderTerminal();
+    });
+
+    $('collabTerminalAutoScroll')?.addEventListener('change', (e) => {
+      collab.terminalAutoScroll = e.target.checked;
+    });
+
+    $('collabQuickBrainForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const title = $('collabQuickBrainTitle').value.trim();
+      const content = $('collabQuickBrainContent').value.trim();
+      if (!title || !content) return;
+      await api('/api/memories', {
+        method: 'POST',
+        body: JSON.stringify({ title, content, category: 'decisions', tags: ['live-chat'] }),
+      });
+      $('collabQuickBrainTitle').value = '';
+      $('collabQuickBrainContent').value = '';
+      renderSessionBrain();
+    });
+
+    // Main composer submit
+    $('collabComposerForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const input = $('collabComposerInput');
+      const text = input.value.trim();
+      if (!text) return;
+
+      const submitBtn = $('collabComposerSubmit');
+      if (submitBtn) submitBtn.disabled = true;
+      try {
+        if (!collab.activeSession || collab.composerNewMode) {
+          const mode = $('collabModeSelect')?.value || 'collaborative';
+          const cloneCount = Number($('collabCloneCount')?.value || 0);
+          const requireApproval = !!$('collabRequireApproval')?.checked;
+          const workspace = $('collabWorkspaceInput')?.value.trim() || undefined;
+          const agentIds = [...document.querySelectorAll('input[name="collabAgent"]:checked')].map(i => i.value);
+
+          const res = await api('/api/sessions', {
+            method: 'POST',
+            body: JSON.stringify({
+              objective: text,
+              mode,
+              agentIds: agentIds.length ? agentIds : undefined,
+              cloneCount,
+              requireApproval,
+              workspace,
+              autoRun: true,
+            }),
+          });
+          input.value = '';
+          collab.composerNewMode = false;
+          collab.channel = 'team';
+          if (res?.session?.id) {
+            collab.activeSessionId = res.session.id;
+            await loadSessions(false);
+            await loadActiveSession(res.session.id);
+          }
+        } else {
+          await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/messages`, {
+            method: 'POST',
+            body: JSON.stringify({
+              channel: collab.channel,
+              content: text,
+            }),
+          });
+          input.value = '';
+        }
+      } catch (err) {
+        alert(err.message || String(err));
+      } finally {
+        if (submitBtn) submitBtn.disabled = false;
+      }
+    });
+
+    // Enter sends, Shift+Enter inserts newline
+    $('collabComposerInput')?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        $('collabComposerForm')?.requestSubmit();
+      }
+    });
+
+    // Delegated clicks inside #view-collab
+    $('view-collab')?.addEventListener('click', async (e) => {
+      const chBtn = e.target.closest('[data-collab-channel]');
+      if (chBtn) {
+        collab.channel = chBtn.dataset.collabChannel;
+        collab.unreadByChannel.set(collab.channel, 0);
+        renderTeamRail();
+        renderChatStream();
+        return;
+      }
+
+      const stopAg = e.target.closest('[data-collab-stop-agent]');
+      if (stopAg) {
+        e.stopPropagation();
+        await api(`/api/agents/${encodeURIComponent(stopAg.dataset.collabStopAgent)}/stop`, { method: 'POST', body: '{}' });
+        return;
+      }
+
+      const sessBtn = e.target.closest('[data-collab-session]');
+      if (sessBtn) {
+        collab.composerNewMode = false;
+        await loadActiveSession(sessBtn.dataset.collabSession);
+        return;
+      }
+
+      const tabBtn = e.target.closest('[data-collab-tab]');
+      if (tabBtn) {
+        collab.rightTab = tabBtn.dataset.collabTab;
+        renderRightPane();
+        return;
+      }
+
+      const filterBtn = e.target.closest('[data-collab-filter]');
+      if (filterBtn) {
+        collab.filterKind = filterBtn.dataset.collabFilter;
+        document.querySelectorAll('[data-collab-filter]').forEach(b => b.classList.toggle('active', b === filterBtn));
+        renderChatStream();
+        return;
+      }
+
+      const openTab = e.target.closest('[data-collab-open-tab]');
+      if (openTab) {
+        collab.rightTab = openTab.dataset.collabOpenTab;
+        renderRightPane();
+        return;
+      }
+
+      const inspectRun = e.target.closest('[data-collab-inspect-run]');
+      if (inspectRun) {
+        collab.rightTab = 'terminal';
+        collab.terminalAgentFilter = inspectRun.dataset.collabInspectAgent || 'all';
+        renderRightPane();
+        return;
+      }
+
+      const chgBtn = e.target.closest('[data-collab-change]');
+      if (chgBtn) {
+        collab.selectedChangeId = chgBtn.dataset.collabChange;
+        renderPreview();
+        return;
+      }
+
+      const pMode = e.target.closest('[data-collab-preview-mode]');
+      if (pMode) {
+        collab.previewMode = pMode.dataset.collabPreviewMode;
+        renderPreview();
+        return;
+      }
+
+      const tpl = e.target.closest('[data-collab-tpl]');
+      if (tpl) {
+        const inp = $('collabComposerInput');
+        if (inp) { inp.value = tpl.dataset.collabTpl; inp.focus(); }
+      }
+    });
+  }
+
+  return {
+    state: collab,
+    init() {
+      bindEvents();
+    },
+    setOpen,
+    emitIndicators,
+    connectWebSocket,
+    loadSessions,
+    loadActiveSession,
+    handleLiveEvent,
+    renderAll,
+    renderComposerAgentChips,
+    syncWorkspaceDefault(wsPath) {
+      const inp = $('collabWorkspaceInput');
+      if (inp && !inp.value && wsPath) inp.value = wsPath;
+      renderHeaderControls();
+    },
+  };
+}

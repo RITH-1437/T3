@@ -39,21 +39,27 @@ timeline
       : 🟢 Bus + task/message timeline
       : 🟢 Workspace UX (path + multi-agent composer)
       : 🟢 Tests (store / registry / planner)
+    ✅ v0.3 · 🛡️ Hardening
+      : 🟢 Host/Origin/JSON request guard + optional auth token
+      : 🟢 CSP + scoped file preview
+      : 🟢 Per-step write permissions for CLIs
+      : 🟢 Retry tasks, skip steps with failed prerequisites
+      : 🟢 Clone cleanup, graceful shutdown, log retention
+      : 🟢 Floating live-chat launcher
     🔜 P1 · ⚙️ Orchestration
       : 🟡 LLM-backed planning
-      : 🟡 Dependency graph + retry/cancel
+      : 🟡 Dependency graph (retry/cancel ✅)
       : 🟡 Capability/history selection
-      : 🟡 Cancel in-flight runs
     🔜 P2 · 🔌 CLI Integration
       : 🟡 Structured output (--json / stream-json)
-      : 🟡 Auth/model/session detect
+      : 🟡 Auth/model/session detect (detection cache ✅)
       : 🟡 Session resume/fork -> T3 runs
       : 🟡 Quota/rate-limit awareness
     ⏳ P3 · 🧠 Shared Brain
       : ⚪ Embedding semantic search
       : ⚪ Memory review queue
       : ⚪ Memory links (tasks/runs/files)
-      : ⚪ Retention/expiration
+      : ⚪ Memory retention/expiration (run-log retention ✅)
     ⏳ P4 · 🛡️ Security
       : ⚪ Command allowlists/sandbox
       : ⚪ Per-agent workspace ACLs

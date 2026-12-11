@@ -4,7 +4,7 @@
 
 T3 is a local-first AI agent command center that unifies **Codex CLI**, **Claude Code CLI**, and **Antigravity CLI** under one orchestration layer. It provides a shared second brain, shadow-clone parallelism, agent-to-agent communication, and a CEO orchestrator named **T3**.
 
-> ℹ️ **Status:** MVP (functional local foundation). See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/ROADMAP.md`](docs/ROADMAP.md).
+> ℹ️ **Status:** v0.3.0 — hardened local foundation. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## ✨ What this MVP delivers
 
@@ -14,7 +14,8 @@ T3 is a local-first AI agent command center that unifies **Codex CLI**, **Claude
 - 🧠 **Shared second brain** — persistent SQLite memory with categories, tags, source attribution, keyword search, dedupe, edit/delete, export/import.
 - 💬 **Communication bus** — structured agent/CEO messages with task context and audit trail.
 - 🎯 **Task orchestration** — T3 CEO plans, assigns, runs sequential/parallel/review steps, consolidates results.
-- 🖥️ **Web command center UI** — workspace, dashboard, agent fleet, clone manager, shared brain, comms, tasks, settings.
+- 🖥️ **Web command center UI** — dashboard, mission composer, agent fleet, clone manager, shared brain, comms, tasks, settings.
+- 🤖 **Floating live chat** — click the bot button (bottom-right) to open the multi-agent chat workspace from any page; it shows an unread badge and pulses while agents are working. `Esc` closes it, ⤢ expands it.
 - 🛡️ **Safety** — no secrets in source, dangerous-command approval gate, workspace restriction, audit log, clone isolation, timeouts/limits.
 
 ## 🚀 Quick start
@@ -51,7 +52,13 @@ Copy `.env.example` to `.env` (optional). All settings can also be edited in the
 | `T3_WORKSPACE_ROOT` | 📁 Default workspace root for agent tasks | current dir |
 | `T3_REQUIRE_COMMAND_APPROVAL` | 🛡️ Approval for dangerous commands | `true` |
 | `T3_MAX_CLONES_PER_AGENT` | 👥 Clone limit per agent | `5` |
-| `T3_MAX_PARALLEL_TASKS` | ⚡ Concurrency limit | `3` |
+| `T3_MAX_PARALLEL_TASKS` | ⚡ Concurrency limit (1–16) | `3` |
+| `T3_TASK_TIMEOUT_MS` | ⏱️ Per-run timeout | `300000` |
+| `T3_AGENT_WRITE_ACCESS` | ✍️ Let implementation steps edit files | `true` |
+| `T3_HOST` | 🌐 Bind address | `127.0.0.1` |
+| `T3_AUTH_TOKEN` | 🔑 Required when `T3_HOST` is not loopback | empty |
+| `T3_ALLOWED_HOSTS` | 🧭 Extra hostnames accepted in the `Host` header | empty |
+| `T3_LOG_RETENTION_DAYS` | 🧹 Delete terminal logs older than this at startup | `14` |
 
 ## 🔄 How it works
 
@@ -66,19 +73,29 @@ Copy `.env.example` to `.env` (optional). All settings can also be edited in the
 
 | Agent | Local CLI | MVP integration | Status rule |
 |---|---|---|---|
-| Codex | `codex` | Detected via `codex --help`. Task execution uses `codex exec` (non-interactive). | ✅ Real detection only |
-| Claude Code | `claude` | Detected via `claude --help`. Task execution uses `claude -p --output-format text`. | ✅ Real detection only |
-| Antigravity | `agy` | Detected via `agy --help`. Task execution uses `agy --print --output-format text`. | ✅ Real detection only |
+| Codex | `codex` | `codex exec --skip-git-repo-check --sandbox read-only\|workspace-write -` (prompt on stdin) | ✅ Real detection only |
+| Claude Code | `claude` | `claude -p --output-format text [--permission-mode acceptEdits]` (prompt on stdin) | ✅ Real detection only |
+| Antigravity | `agy` | `agy [--mode accept-edits] --print --output-format text <prompt>` | ✅ Real detection only |
+
+Write permission is only granted to implementation/delegation steps, and only while `T3_AGENT_WRITE_ACCESS` is on. Audit, review and Q&A steps run read-only. Detection results are cached for 60 s; **Re-detect** refreshes them.
 
 > ⚠️ T3 **never reports a CLI as connected unless the binary is detected**. If a CLI is missing or unauthenticated, the UI shows the real state and the adapter returns a structured error.
 
 ## 🛡️ Security notes
 
+- 🌐 The server binds to `127.0.0.1` and refuses to start on any other address unless `T3_AUTH_TOKEN` is set (sign in once at `http://host:port/?token=…`).
+- 🚫 Requests from other websites are refused: the `Host` header must be this server (blocks DNS rebinding), the browser `Origin` must match (blocks cross-site requests and WebSocket hijacking), and API bodies must be JSON.
+- 🧱 A strict Content-Security-Policy stops any script but T3's own from running, so agent output can't execute in the UI. HTML previews render markup and CSS only.
+- 📄 File previews are limited to the configured workspace or a workspace a session actually used, after symlinks are resolved.
 - 🔒 API keys are never stored in source or memory. Use local environment variables / CLI auth.
 - 🚧 Dangerous command patterns require approval when `T3_REQUIRE_COMMAND_APPROVAL=true`.
 - 📁 Agent file access is constrained to the configured workspace root.
 - 📜 Audit log records orchestration, clone, memory, and command-approval actions.
 - 🧼 Memory write API rejects obvious secret-like values.
+
+## ⏹️ Stopping
+
+`Ctrl+C` stops running agent processes, closes live streams and exits. Press it twice to force-exit.
 
 ## 📁 Project layout
 

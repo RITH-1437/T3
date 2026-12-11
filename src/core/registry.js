@@ -28,7 +28,7 @@ export class AgentRegistry {
     for (const def of AGENT_DEFINITIONS) {
       const existing = this.store.getAgent(def.id);
       const adapter = this.adapters.get(def.id);
-      const detection = adapter.detect();
+      const detection = adapter.detect({ force: true });
       this.store.upsertAgent({
         id: def.id,
         name: def.name,
@@ -51,7 +51,7 @@ export class AgentRegistry {
   refresh() {
     for (const def of AGENT_DEFINITIONS) {
       const adapter = this.adapters.get(def.id);
-      const detection = adapter.detect();
+      const detection = adapter.detect({ force: true });
       const existing = this.store.getAgent(def.id);
       if (!existing) continue;
       this.store.updateAgentStatus(def.id, detection.installed ? (existing.status === 'busy' ? 'busy' : 'idle') : 'offline', {
