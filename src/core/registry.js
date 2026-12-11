@@ -1,0 +1,119 @@
+import { CodexAdapter } from '../adapters/codex.js';
+import { ClaudeAdapter } from '../adapters/claude.js';
+import { AgyAdapter } from '../adapters/agy.js';
+import { AGENT_DEFINITIONS } from './config.js';
+
+export class AgentRegistry {
+  constructor(store) {
+    this.store = store;
+    this.adapters = new Map([
+      ['codex', new CodexAdapter(AGENT_DEFINITIONS.find(a => a.id === 'codex'))],
+      ['claude', new ClaudeAdapter(AGENT_DEFINITIONS.find(a => a.id === 'claude'))],
+      ['agy', new AgyAdapter(AGENT_DEFINITIONS.find(a => a.id === 'agy'))],
+    ]);
+  }
+
+  adapterFor(agentId) {
+    const baseId = this.baseAgentId(agentId);
+    return this.adapters.get(baseId) || null;
+  }
+
+  baseAgentId(agentId) {
+    const agent = this.store.getAgent(agentId);
+    if (agent?.parent_id) return agent.parent_id;
+    return agentId;
+  }
+
+  ensureOriginalAgents() {
+    for (const def of AGENT_DEFINITIONS) {
+      const existing = this.store.getAgent(def.id);
+      const adapter = this.adapters.get(def.id);
+      const detection = adapter.detect();
+      this.store.upsertAgent({
+        id: def.id,
+        name: def.name,
+        type: 'original',
+        parent_id: null,
+        provider: def.provider,
+        cli_command: def.cliCommand,
+        model: existing?.model || null,
+        status: detection.installed ? 'idle' : 'offline',
+        capabilities: def.capabilities,
+        config: { ...(existing?.config || {}), color: def.color, detectedPath: detection.path, version: detection.version, helpPreview: detection.helpPreview },
+        clone_index: null,
+        last_seen_at: new Date().toISOString(),
+        auth_status: detection.authStatus,
+      });
+    }
+    return this.list();
+  }
+
+  refresh() {
+    for (const def of AGENT_DEFINITIONS) {
+      const adapter = this.adapters.get(def.id);
+      const detection = adapter.detect();
+      const existing = this.store.getAgent(def.id);
+      if (!existing) continue;
+      this.store.updateAgentStatus(def.id, detection.installed ? (existing.status === 'busy' ? 'busy' : 'idle') : 'offline', {
+        auth_status: detection.authStatus,
+        last_seen_at: new Date().toISOString(),
+        config: { ...(existing.config || {}), detectedPath: detection.path, version: detection.version, helpPreview: detection.helpPreview },
+      });
+    }
+    return this.list();
+  }
+
+  list() { return this.store.listAgents(); }
+  get(id) { return this.store.getAgent(id); }
+
+  createClone(parentId, options = {}) {
+    const parent = this.store.getAgent(parentId);
+    if (!parent) throw new Error(`Parent agent not found: ${parentId}`);
+    if (parent.type !== 'original') throw new Error('Can only clone original agents');
+    const siblings = this.store.listAgents().filter(a => a.parent_id === parentId);
+    const max = options.maxClonesPerAgent ?? 5;
+    if (siblings.length >= max) throw new Error(`Clone limit reached for ${parent.name} (${max})`);
+    const index = this._nextCloneIndex(parentId);
+    const id = `${parentId}-${index}`;
+    const name = `${parent.name}-${index}`;
+    return this.store.upsertAgent({
+      id,
+      name,
+      type: 'clone',
+      parent_id: parentId,
+      provider: parent.provider,
+      cli_command: parent.cli_command,
+      model: parent.model,
+      status: this.store.getAgent(parentId)?.status === 'offline' ? 'offline' : 'idle',
+      capabilities: parent.capabilities,
+      config: { ...(parent.config || {}), clonedFrom: parentId, cloneIndex: index },
+      clone_index: index,
+      last_seen_at: new Date().toISOString(),
+      auth_status: parent.auth_status || 'unknown',
+    });
+  }
+
+  _nextCloneIndex(parentId) {
+    const siblings = this.store.listAgents().filter(a => a.parent_id === parentId);
+    const used = new Set(siblings.map(s => s.clone_index).filter(n => Number.isInteger(n)));
+    let i = 1;
+    while (used.has(i)) i++;
+    return i;
+  }
+
+  removeClone(cloneId) {
+    const agent = this.store.getAgent(cloneId);
+    if (!agent) throw new Error('Clone not found');
+    if (agent.type !== 'clone') throw new Error('Only clones can be removed');
+    if (agent.status === 'busy') throw new Error('Cannot remove a busy clone; stop it first');
+    this.store.deleteAgent(cloneId);
+    return { removed: cloneId };
+  }
+
+  canAcceptWork(agent) {
+    if (!agent) return false;
+    if (agent.status === 'offline' || agent.status === 'stopped' || agent.status === 'error') return false;
+    if (agent.status === 'busy') return false;
+    return true;
+  }
+}

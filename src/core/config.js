@@ -1,0 +1,40 @@
+export function createDefaultSettings(env = process.env) {
+  return {
+    port: Number(env.T3_PORT || 7433),
+    host: env.T3_HOST || '127.0.0.1',
+    dbPath: env.T3_DB_PATH || './data/t3.db',
+    workspaceRoot: env.T3_WORKSPACE_ROOT || process.cwd(),
+    requireCommandApproval: String(env.T3_REQUIRE_COMMAND_APPROVAL ?? 'true') !== 'false',
+    maxClonesPerAgent: Number(env.T3_MAX_CLONES_PER_AGENT || 5),
+    maxParallelTasks: Number(env.T3_MAX_PARALLEL_TASKS || 3),
+    taskTimeoutMs: Number(env.T3_TASK_TIMEOUT_MS || 300000),
+    logLevel: env.T3_LOG_LEVEL || 'info',
+  };
+}
+
+export const AGENT_DEFINITIONS = [
+  {
+    id: 'codex',
+    name: 'Codex',
+    provider: 'OpenAI Codex CLI',
+    cliCommand: 'codex',
+    capabilities: ['code', 'refactor', 'review', 'tests', 'explain'],
+    color: '#10a37f',
+  },
+  {
+    id: 'claude',
+    name: 'Claude Code',
+    provider: 'Anthropic Claude Code CLI',
+    cliCommand: 'claude',
+    capabilities: ['code', 'analysis', 'docs', 'review', 'planning'],
+    color: '#d97706',
+  },
+  {
+    id: 'agy',
+    name: 'Antigravity',
+    provider: 'Antigravity CLI',
+    cliCommand: 'agy',
+    capabilities: ['code', 'research', 'app-dev', 'terminal', 'browser'],
+    color: '#6366f1',
+  },
+];

@@ -1,0 +1,630 @@
+const state = {
+  view: 'ceo',
+  agents: [],
+  clones: [],
+  tasks: [],
+  messages: [],
+  memories: [],
+  audits: [],
+  settings: {},
+  stats: {},
+  latestTaskId: null,
+};
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const fmtTime = (iso) => { if (!iso) return '-'; const d = new Date(iso); return d.toLocaleString(); };
+const short = (s, n=160) => { const t = String(s||''); return t.length > n ? t.slice(0,n)+'...' : t; };
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, { headers: { 'Content-Type': 'application/json', ...(opts.headers||{}) }, ...opts });
+  const text = await res.text();
+  let data = null;
+  try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
+  if (!res.ok) throw new Error(data?.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function setView(view) {
+  state.view = view;
+  document.querySelectorAll('.nav-item').forEach(btn => btn.classList.toggle('active', btn.dataset.view === view));
+  document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
+  const titles = { dashboard:['OVERVIEW','Dashboard'], agents:['FLEET','Agent Fleet'], clones:['PARALLELISM','Shadow Clones'], ceo:['CENTRAL WORKSPACE','Workspace'], brain:['KNOWLEDGE','Shared Brain'], comms:['BUS','Communications'], tasks:['EXECUTION','Tasks'], settings:['SYSTEM','Settings'] };
+  const [kicker, title] = titles[view] || ['','T3'];
+  $('pageKicker').textContent = kicker;
+  $('pageTitle').textContent = title;
+  if (view === 'brain') loadMemories();
+  if (view === 'comms') loadMessages();
+  if (view === 'tasks') loadTasks();
+  if (view === 'settings') loadSettingsAndAudit();
+}
+
+function badgeForStatus(status) {
+  const s = String(status||'').toLowerCase();
+  if (['idle','completed','online','delivered','ok'].includes(s)) return `<span class="badge badge-ok">${esc(s)}</span>`;
+  if (['busy','running','planning','pending','queued','awaiting_approval'].includes(s)) return `<span class="badge badge-warn">${esc(s)}</span>`;
+  if (['error','failed','missing','offline','cancelled','stopped'].includes(s)) return `<span class="badge badge-bad">${esc(s)}</span>`;
+  return `<span class="badge badge-muted">${esc(s || 'unknown')}</span>`;
+}
+
+function agentIcon(agent) {
+  const map = { codex: ['C', '#4fd1a5'], claude: ['Cl', '#e7b06a'], agy: ['A', '#8fa2ff'] };
+  const base = agent.parent_id || agent.id;
+  const [label, color] = map[base] || [agent.name.slice(0,2), '#999'];
+  return `<div class="agent-icon" style="background:${color}">${esc(label)}</div>`;
+}
+
+function agentCard(agent, { showControls = false } = {}) {
+  const isClone = agent.type === 'clone';
+  const version = agent.config?.version || '-';
+  const path = agent.config?.detectedPath || 'not found';
+  const actions = showControls ? `
+    <div class="agent-actions">
+      ${!isClone ? `<button class="btn btn-ghost btn-sm" data-action="clone" data-id="${esc(agent.id)}">Spawn Clone</button>` : `<button class="btn btn-ghost btn-sm btn-danger" data-action="remove-clone" data-id="${esc(agent.id)}">Remove Clone</button>`}
+      <button class="btn btn-ghost btn-sm" data-action="details" data-id="${esc(agent.id)}">Details</button>
+    </div>` : '';
+  return `
+  <div class="agent-card">
+    <div class="agent-card-head">
+      <div class="agent-id">
+        ${agentIcon(agent)}
+        <div style="min-width:0">
+          <div class="agent-name">${esc(agent.name)}</div>
+          <div class="agent-provider">${esc(agent.provider)}</div>
+        </div>
+      </div>
+      ${badgeForStatus(agent.status)}
+    </div>
+    <div class="agent-meta">
+      <div class="meta-item"><div class="meta-k">Type</div><div class="meta-v">${esc(agent.type)}${isClone ? ` (parent: ${esc(agent.parent_id)})` : ''}</div></div>
+      <div class="meta-item"><div class="meta-k">CLI</div><div class="meta-v">${esc(agent.cli_command)}</div></div>
+      <div class="meta-item"><div class="meta-k">Version</div><div class="meta-v">${esc(version)}</div></div>
+      <div class="meta-item"><div class="meta-k">Auth</div><div class="meta-v">${esc(agent.auth_status || 'unknown')}</div></div>
+    </div>
+    <div class="agent-caps">${(agent.capabilities||[]).map(c => `<span class="cap">${esc(c)}</span>`).join('')}</div>
+    <div class="meta-item" style="margin-top:12px"><div class="meta-k">Detected Path</div><div class="meta-v">${esc(path)}</div></div>
+    ${actions}
+  </div>`;
+}
+
+async function loadStats() {
+  const stats = await api('/api/stats');
+  state.stats = stats;
+  $('statAgents').textContent = String(stats.agents - (stats.clones || 0));
+  $('statClones').textContent = String(stats.clones || 0);
+  $('statTasks').textContent = String(stats.tasks || 0);
+  $('statTasksSub').textContent = `Running: ${stats.runningTasks || 0}`;
+  $('statMemories').textContent = String(stats.memories || 0);
+  $('ceoMeta').innerHTML = `
+    <span class="meta-chip">workspace: ${esc(short(stats.settings?.workspaceRoot || '-', 42))}</span>
+    <span class="meta-chip">max clones/agent: ${esc(stats.settings?.maxClonesPerAgent)}</span>
+    <span class="meta-chip">parallel tasks: ${esc(stats.settings?.maxParallelTasks)}</span>
+    <span class="meta-chip">approval: ${stats.settings?.requireCommandApproval ? 'on' : 'off'}</span>
+  `;
+}
+
+function renderWorkspaceAgents() {
+  const originals = state.agents.filter(a => a.type === 'original');
+  const available = originals.filter(a => ['idle','busy'].includes(a.status));
+  const summary = $('workspaceAgentSummary');
+  if (summary) {
+    summary.innerHTML = originals.map(a => {
+      const dot = a.status === 'offline' ? 'dot-bad' : (a.status === 'busy' ? 'dot-muted' : 'dot-ok');
+      return `<span class="agent-pill"><span class="dot ${dot}"></span>${esc(a.name)}</span>`;
+    }).join('') || '<span class="form-note">No agents detected.</span>';
+  }
+  const mini = $('workspaceAgentList');
+  if (mini) {
+    mini.innerHTML = originals.map(a => `
+      <div class="agent-mini">
+        <div class="agent-mini-left">${agentIcon(a)}<div><div class="agent-mini-name">${esc(a.name)}</div><div class="agent-mini-sub">${esc(a.status)}${a.config?.version ? ` · ${esc(short(a.config.version, 28))}` : ''}</div></div></div>
+        ${badgeForStatus(a.status)}
+      </div>`).join('') || '<div class="empty">No agents.</div>';
+  }
+  // target agent selector cards
+  const grid = $('objectiveAgents');
+  if (grid) {
+    grid.innerHTML = originals.map(a => `
+      <label class="agent-select ${a.status === 'offline' ? 'is-offline' : ''}">
+        <input type="checkbox" name="objectiveAgent" value="${esc(a.id)}">
+        <span class="agent-select-body">
+          <span class="agent-select-top">${agentIcon(a)}<span class="agent-select-name">${esc(a.name)}</span></span>
+          <span class="agent-select-meta">${esc(a.status)} · ${esc((a.capabilities||[]).slice(0,3).join(', ') || 'agent')}</span>
+        </span>
+      </label>`).join('');
+  }
+  const status = $('objectiveStatus');
+  if (status && !status.textContent) status.textContent = available.length ? `${available.length} agent(s) available. Leave selection empty for auto-pick.` : 'No agents detected as available. Install/login a CLI and re-detect.';
+}
+
+async function loadAgents() {
+  const agents = await api('/api/agents');
+  state.agents = agents;
+  state.clones = agents.filter(a => a.type === 'clone');
+  const originals = agents.filter(a => a.type === 'original');
+  $('dashboardAgents').innerHTML = originals.map(a => agentCard(a)).join('') || '<div class="empty">No agents.</div>';
+  $('agentFleet').innerHTML = agents.map(a => agentCard(a, { showControls: true })).join('') || '<div class="empty">No agents.</div>';
+  // clone form parent select
+  $('cloneParent').innerHTML = originals.map(a => `<option value="${esc(a.id)}">${esc(a.name)} (${esc(a.status)})</option>`).join('');
+  renderWorkspaceAgents();
+  renderClones();
+}
+
+function renderClones() {
+  $('clonePolicy').innerHTML = `
+    <div class="kv"><div class="k">Max clones per agent</div><div class="v">${esc(state.settings.maxClonesPerAgent ?? state.stats.settings?.maxClonesPerAgent ?? '-')}</div></div>
+    <div class="kv"><div class="k">Max parallel tasks</div><div class="v">${esc(state.settings.maxParallelTasks ?? state.stats.settings?.maxParallelTasks ?? '-')}</div></div>
+    <div class="kv"><div class="k">Task timeout</div><div class="v">${esc(state.settings.taskTimeoutMs ?? state.stats.settings?.taskTimeoutMs ?? '-')} ms</div></div>
+    <div class="kv"><div class="k">Isolation</div><div class="v">separate session/state per clone</div></div>
+  `;
+  const tbody = $('cloneTableBody');
+  if (!state.clones.length) { tbody.innerHTML = `<tr><td colspan="6" class="empty-row">No shadow clones yet.</td></tr>`; return; }
+  tbody.innerHTML = state.clones.map(c => `
+    <tr>
+      <td><strong>${esc(c.name)}</strong><div style="color:var(--muted);font-size:11px;font-family:var(--mono)">${esc(c.id)}</div></td>
+      <td>${esc(c.parent_id)}</td>
+      <td>${badgeForStatus(c.status)}</td>
+      <td>${esc((c.capabilities||[]).join(', '))}</td>
+      <td>${esc(fmtTime(c.created_at))}</td>
+      <td><button class="btn btn-ghost btn-sm btn-danger" data-action="remove-clone" data-id="${esc(c.id)}">Remove</button></td>
+    </tr>`).join('');
+}
+async function loadTasks() {
+  const tasks = await api('/api/tasks');
+  state.tasks = tasks;
+  renderTasks();
+  if (tasks.length && !state.latestTaskId) state.latestTaskId = tasks[0].id;
+  renderLatestTask();
+  const sel = $('commsTaskFilter');
+  const current = sel.value;
+  sel.innerHTML = `<option value="">All tasks</option>` + tasks.map(t => `<option value="${esc(t.id)}">${esc(short(t.objective, 60))} (${esc(t.status)})</option>`).join('');
+  sel.value = current;
+}
+
+function renderTasks() {
+  const el = $('tasksList');
+  if (!state.tasks.length) { el.innerHTML = '<div class="empty">No tasks yet.</div>'; return; }
+  el.innerHTML = state.tasks.map(t => taskCard(t)).join('');
+}
+
+function taskCard(t) {
+  const plan = t.plan || {};
+  const steps = Array.isArray(plan.steps) ? plan.steps : [];
+  const stepLine = steps.map(s => `${s.kind}:${s.agentId}:${s.status||'pending'}`).join(' · ');
+  const out = t.result_text || t.error_text || '';
+  const canApprove = t.status === 'awaiting_approval';
+  const canCancel = ['pending','planning','running','awaiting_approval'].includes(t.status);
+  return `
+    <div class="task-card">
+      <div class="task-top">
+        <div style="min-width:0">
+          <div class="task-title">${esc(t.objective)}</div>
+          <div class="task-meta">
+            <span>ID: ${esc(t.id)}</span>
+            <span>mode: ${esc(plan.mode || '-')}</span>
+            <span>workspace: ${esc(short(t.workspace || '-', 36))}</span>
+            <span>created: ${esc(fmtTime(t.created_at))}</span>
+            <span>by: ${esc(t.created_by || '-')}</span>
+          </div>
+        </div>
+        ${badgeForStatus(t.status)}
+      </div>
+      <div class="task-meta" style="margin-bottom:8px"><span>steps: ${steps.length}</span>${stepLine ? `<span>${esc(short(stepLine, 140))}</span>` : ''}</div>
+      ${out ? `<div class="task-out">${esc(short(out, 3000))}</div>` : `<div class="form-note">No output yet.</div>`}
+      <div class="task-actions">
+        <button class="btn btn-ghost btn-sm" data-action="task-details" data-id="${esc(t.id)}">Details</button>
+        ${canApprove ? `<button class="btn btn-primary btn-sm" data-action="task-approve" data-id="${esc(t.id)}">Approve & Run</button>` : ''}
+        ${canCancel ? `<button class="btn btn-ghost btn-sm btn-danger" data-action="task-cancel" data-id="${esc(t.id)}">Cancel</button>` : ''}
+      </div>
+    </div>`;
+}
+
+async function renderLatestTask() {
+  const el = $('latestTask');
+  const id = state.latestTaskId || state.tasks[0]?.id;
+  if (!id) { el.innerHTML = '<div class="empty">No tasks yet. Submit an objective above.</div>'; return; }
+  try {
+    const t = await api(`/api/tasks/${encodeURIComponent(id)}`);
+    const plan = t.plan || {};
+    const steps = Array.isArray(plan.steps) ? plan.steps : [];
+    el.innerHTML = `
+      <div class="task-top">
+        <div>
+          <div class="task-title">${esc(t.objective)}</div>
+          <div class="task-meta"><span>${esc(t.id)}</span><span>mode: ${esc(plan.mode || '-')}</span><span>${esc(fmtTime(t.created_at))}</span></div>
+        </div>
+        ${badgeForStatus(t.status)}
+      </div>
+      <div style="margin:10px 0; display:flex; gap:8px; flex-wrap:wrap;">
+        ${steps.map(s => `<span class="meta-chip">${esc(s.kind)} → ${esc(s.agentId)} [${esc(s.status||'pending')}]</span>`).join('') || '<span class="form-note">No plan steps.</span>'}
+      </div>
+      ${t.error_text ? `<div class="task-out" style="border-color:rgba(224,122,106,.35)">ERROR: ${esc(t.error_text)}</div>` : ''}
+      <div class="task-out">${esc(t.result_text || 'No consolidated output yet.')}</div>
+      <div class="task-actions">
+        <button class="btn btn-ghost btn-sm" data-action="task-details" data-id="${esc(t.id)}">Open full details</button>
+        ${t.status === 'awaiting_approval' ? `<button class="btn btn-primary btn-sm" data-action="task-approve" data-id="${esc(t.id)}">Approve & Run</button>` : ''}
+      </div>`;
+  } catch (e) {
+    el.innerHTML = `<div class="empty">Failed to load task: ${esc(e.message)}</div>`;
+  }
+}
+
+async function loadMessages() {
+  const taskId = $('commsTaskFilter').value || '';
+  const q = taskId ? `?taskId=${encodeURIComponent(taskId)}` : '';
+  const msgs = await api('/api/messages' + q);
+  state.messages = msgs;
+  renderMessages();
+  renderRecentActivity();
+}
+
+function renderMessages() {
+  const el = $('commsList');
+  if (!state.messages.length) { el.innerHTML = '<div class="empty">No messages yet.</div>'; return; }
+  const agentName = (id) => {
+    if (!id) return 'all';
+    if (id === 't3') return 'T3 (CEO)';
+    if (id === 'user') return 'User';
+    const a = state.agents.find(x => x.id === id);
+    return a ? a.name : id;
+  };
+  el.innerHTML = [...state.messages].reverse().map(m => `
+    <div class="msg">
+      <div class="msg-route">
+        <div><span class="from">${esc(agentName(m.from_agent_id))}</span> -> <span class="to">${esc(agentName(m.to_agent_id))}</span></div>
+        <div class="msg-kind">${esc(m.kind)} ${m.task_id ? `· task ${esc(m.task_id.slice(0,12))}` : ''}</div>
+      </div>
+      <div class="msg-content">${esc(m.content)}</div>
+      <div class="msg-time">${esc(fmtTime(m.created_at))}</div>
+    </div>`).join('');
+}
+
+function renderRecentActivity() {
+  const items = [...state.messages].slice(-8).reverse();
+  const agentName = (id) => { if (!id) return 'all'; if (id === 't3') return 'T3'; if (id === 'user') return 'User'; return state.agents.find(a=>a.id===id)?.name || id; };
+  const html = !items.length ? '<div class="empty">No activity yet.</div>' : items.map(m => {
+    const dot = m.kind === 'report' && /fail/i.test(m.content) ? 'err' : (m.kind === 'handoff' ? 'msg' : '');
+    return `<div class="activity-item">
+      <div class="activity-dot ${dot}"></div>
+      <div class="activity-content">
+        <div class="activity-title">${esc(short(m.content, 140))}</div>
+        <div class="activity-meta">${esc(agentName(m.from_agent_id))} -> ${esc(agentName(m.to_agent_id))} · ${esc(fmtTime(m.created_at))}</div>
+      </div>
+    </div>`;
+  }).join('');
+  const recent = $('recentActivity'); if (recent) recent.innerHTML = html;
+  const feed = $('workspaceFeed'); if (feed) feed.innerHTML = html;
+}
+async function loadMemories() {
+  const q = $('memorySearch').value.trim();
+  const category = $('memoryCategoryFilter').value;
+  const params = new URLSearchParams();
+  if (q) params.set('q', q);
+  if (category) params.set('category', category);
+  const list = await api('/api/memories' + (params.toString() ? `?${params}` : ''));
+  state.memories = list;
+  renderMemories();
+}
+
+function renderMemories() {
+  const el = $('memoryList');
+  if (!state.memories.length) { el.innerHTML = '<div class="empty">No memories found.</div>'; return; }
+  el.innerHTML = state.memories.map(m => `
+    <div class="memory-item">
+      <div class="memory-top">
+        <div class="memory-title">${esc(m.title)}</div>
+        <span class="memory-cat">${esc(m.category)}</span>
+      </div>
+      <div class="memory-content">${esc(short(m.content, 500))}</div>
+      <div class="memory-meta">
+        <span class="memory-tag">source: ${esc(m.source_type)}${m.source_id ? ':'+esc(short(m.source_id,18)) : ''}</span>
+        <span class="memory-tag">v${esc(m.version || 1)}</span>
+        <span class="memory-tag">conf: ${esc(m.confidence)}</span>
+        ${m.project ? `<span class="memory-tag">project: ${esc(m.project)}</span>` : ''}
+        ${(m.tags||[]).slice(0,6).map(t => `<span class="memory-tag">#${esc(t)}</span>`).join('')}
+      </div>
+      <div class="memory-actions">
+        <button class="btn btn-ghost btn-sm" data-action="mem-edit" data-id="${esc(m.id)}">Edit</button>
+        <button class="btn btn-ghost btn-sm btn-danger" data-action="mem-delete" data-id="${esc(m.id)}">Delete</button>
+      </div>
+    </div>`).join('');
+}
+
+function fillMemoryForm(mem) {
+  $('memoryId').value = mem?.id || '';
+  $('memoryTitle').value = mem?.title || '';
+  $('memoryCategory').value = mem?.category || 'global';
+  $('memoryContent').value = mem?.content || '';
+  $('memoryTags').value = (mem?.tags || []).join(', ');
+  $('memoryProject').value = mem?.project || '';
+}
+
+function getWorkspacePath() {
+  const v = $('objectiveWorkspace')?.value?.trim();
+  return v || state.settings.workspaceRoot || '';
+}
+
+function renderWorkspaceContext() {
+  const path = getWorkspacePath() || '(not set)';
+  const banner = $('activeWorkspaceBanner'); if (banner) banner.textContent = path;
+  const top = $('topbarWorkspacePath'); if (top) top.textContent = short(path, 70);
+  renderRecentWorkspacePaths();
+}
+
+function getRecentWorkspaces() {
+  try { return JSON.parse(localStorage.getItem('t3_recent_workspaces') || '[]').filter(Boolean); } catch { return []; }
+}
+function saveRecentWorkspace(p) {
+  const v = String(p || '').trim();
+  if (!v) return;
+  const list = [v, ...getRecentWorkspaces().filter(x => x !== v)].slice(0, 5);
+  localStorage.setItem('t3_recent_workspaces', JSON.stringify(list));
+  renderRecentWorkspacePaths();
+}
+function renderRecentWorkspacePaths() {
+  const el = $('recentWorkspacePaths'); if (!el) return;
+  const items = getRecentWorkspaces();
+  if (!items.length) { el.innerHTML = ''; return; }
+  el.innerHTML = `<span class="recent-label">Recent:</span>` + items.map(p => `<button type="button" class="recent-path" data-path="${esc(p)}">${esc(short(p, 56))}</button>`).join('');
+}
+
+async function loadSettingsAndAudit() {
+  const [settings, audits] = await Promise.all([api('/api/settings'), api('/api/audits')]);
+  state.settings = { ...state.settings, ...settings };
+  state.audits = audits;
+  $('settingWorkspaceRoot').value = settings.workspaceRoot || '';
+  // Pre-fill the CEO objective workspace field with the default (user can override per task)
+  const wsInput = $('objectiveWorkspace');
+  if (wsInput && !wsInput.value) wsInput.value = settings.workspaceRoot || '';
+  $('settingMaxClones').value = settings.maxClonesPerAgent ?? 5;
+  $('settingMaxParallel').value = settings.maxParallelTasks ?? 3;
+  $('settingTimeout').value = settings.taskTimeoutMs ?? 300000;
+  $('settingApproval').checked = !!settings.requireCommandApproval;
+  renderWorkspaceContext();
+  renderEnvInfo();
+  renderAudits();
+}
+
+function renderEnvInfo() {
+  const s = state.settings || {};
+  const originals = state.agents.filter(a => a.type === 'original');
+  $('envInfo').innerHTML = `
+    <div class="kv"><div class="k">Server</div><div class="v">http://${esc(s.host || '127.0.0.1')}:${esc(s.port || 7433)}</div></div>
+    <div class="kv"><div class="k">Workspace root</div><div class="v">${esc(short(s.workspaceRoot || '-', 50))}</div></div>
+    <div class="kv"><div class="k">DB path</div><div class="v">${esc(s.dbPath || './data/t3.db')}</div></div>
+    <div class="kv"><div class="k">Command approval</div><div class="v">${s.requireCommandApproval ? 'required for dangerous ops' : 'off'}</div></div>
+    ${originals.map(a => `<div class="kv"><div class="k">${esc(a.name)} CLI</div><div class="v">${esc(a.config?.detectedPath || 'not found')} (${esc(a.status)})</div></div>`).join('')}
+  `;
+}
+
+function renderAudits() {
+  const el = $('auditList');
+  const items = (state.audits || []).slice(0, 40);
+  if (!items.length) { el.innerHTML = '<div class="empty">No audit entries.</div>'; return; }
+  el.innerHTML = items.map(a => `<div class="audit-item">[${esc(fmtTime(a.created_at))}] ${esc(a.actor)} · ${esc(a.action)}${a.target_type ? ` · ${esc(a.target_type)}:${esc(short(a.target_id||'',20))}` : ''}</div>`).join('');
+}
+
+function showModal(title, content) {
+  $('modalTitle').textContent = title;
+  $('modalBody').innerHTML = content;
+  $('modal').classList.add('show');
+  $('modal').setAttribute('aria-hidden', 'false');
+}
+function hideModal() { $('modal').classList.remove('show'); $('modal').setAttribute('aria-hidden', 'true'); }
+
+async function refreshAll() {
+  await Promise.all([loadStats(), loadAgents(), loadTasks(), loadMessages()]);
+  if (state.view === 'settings') await loadSettingsAndAudit();
+  if (state.view === 'brain') await loadMemories();
+}
+
+function connectEvents() {
+  const es = new EventSource('/api/events');
+  es.onopen = () => { $('serverStatus').innerHTML = '<span class="dot dot-ok"></span><span>Connected</span>'; };
+  es.onerror = () => { $('serverStatus').innerHTML = '<span class="dot dot-bad"></span><span>Disconnected (retrying)</span>'; };
+  es.onmessage = async (e) => {
+    try {
+      const evt = JSON.parse(e.data);
+      if (evt.event === 'hello') return;
+      // lightweight refresh strategy for MVP
+      if (evt.event === 'task:update' || evt.event === 'message' || evt.event === 'agent:update' || evt.event === 'audit') {
+        // debounce-ish: just refresh key data
+        clearTimeout(connectEvents._t);
+        connectEvents._t = setTimeout(() => { refreshAll().catch(console.error); }, 250);
+      }
+    } catch {}
+  };
+}
+
+function bindUI() {
+  document.querySelectorAll('.nav-item').forEach(btn => btn.addEventListener('click', () => setView(btn.dataset.view)));
+  $('refreshBtn').addEventListener('click', () => refreshAll().catch(showErr));
+  $('newObjectiveBtn').addEventListener('click', () => { setView('ceo'); $('objectiveText')?.focus(); });
+  $('refreshAgentsBtn')?.addEventListener('click', async () => { try { await api('/api/agents/refresh', { method:'POST' }); await loadAgents(); await loadStats(); } catch(e){ showErr(e); } });
+  $('refreshAgentsBtn2')?.addEventListener('click', async () => { try { await api('/api/agents/refresh', { method:'POST' }); await loadAgents(); await loadStats(); } catch(e){ showErr(e); } });
+  $('modalClose').addEventListener('click', hideModal);
+  $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) hideModal(); });
+
+  // Workspace composer helpers
+  $('useDefaultWorkspaceBtn')?.addEventListener('click', () => {
+    const ws = $('objectiveWorkspace'); if (ws) ws.value = state.settings.workspaceRoot || '';
+    renderWorkspaceContext();
+  });
+  $('objectiveWorkspace')?.addEventListener('input', renderWorkspaceContext);
+  document.body.addEventListener('click', (e) => {
+    const tpl = e.target.closest('[data-template]');
+    if (tpl) {
+      const t = $('objectiveText'); if (t) { t.value = tpl.dataset.template; t.focus(); }
+    }
+    const rp = e.target.closest('[data-path]');
+    if (rp && rp.classList.contains('recent-path')) {
+      const ws = $('objectiveWorkspace'); if (ws) { ws.value = rp.dataset.path; renderWorkspaceContext(); }
+    }
+  });
+  $('selectAllAgentsBtn')?.addEventListener('click', () => {
+    document.querySelectorAll('input[name="objectiveAgent"]').forEach(i => i.checked = true);
+  });
+  $('selectAvailableAgentsBtn')?.addEventListener('click', () => {
+    document.querySelectorAll('input[name="objectiveAgent"]').forEach(i => {
+      const a = state.agents.find(x => x.id === i.value); i.checked = !!a && a.status !== 'offline';
+    });
+  });
+  $('clearAgentsBtn')?.addEventListener('click', () => {
+    document.querySelectorAll('input[name="objectiveAgent"]').forEach(i => i.checked = false);
+  });
+
+  // Clone form
+  $('cloneForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const parentId = $('cloneParent').value;
+    const count = Math.max(1, Math.min(10, Number($('cloneCount').value || 1)));
+    try {
+      for (let i = 0; i < count; i++) await api('/api/clones', { method:'POST', body: JSON.stringify({ parentId }) });
+      await loadAgents(); await loadStats(); await loadMessages();
+    } catch (err) { showErr(err); }
+  });
+
+  // Objective form
+  $('objectiveForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const objective = $('objectiveText').value.trim();
+    if (!objective) return;
+    const mode = $('objectiveMode').value;
+    const cloneCount = Number($('objectiveClones').value || 0);
+    const requireApproval = $('objectiveApproval').checked;
+    const agentIds = [...document.querySelectorAll('input[name="objectiveAgent"]:checked')].map(i => i.value);
+    const workspace = $('objectiveWorkspace').value.trim();
+    $('objectiveStatus').textContent = 'Submitting to T3...';
+    try {
+      const task = await api('/api/tasks', { method:'POST', body: JSON.stringify({ objective, mode, agentIds, cloneCount, requireApproval, autoRun: true, workspace: workspace || undefined }) });
+      state.latestTaskId = task.id;
+      if (workspace) saveRecentWorkspace(workspace);
+      $('objectiveStatus').textContent = `Mission created: ${task.id} (${task.status}) · workspace: ${short(task.workspace || workspace || state.settings.workspaceRoot || '-', 60)}`;
+      $('objectiveText').value = '';
+      await refreshAll();
+      setView('ceo');
+      renderLatestTask();
+    } catch (err) {
+      $('objectiveStatus').textContent = `Error: ${err.message}`;
+    }
+  });
+
+  // Memory form
+  $('memoryForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = $('memoryId').value.trim();
+    const payload = {
+      title: $('memoryTitle').value.trim(),
+      category: $('memoryCategory').value,
+      content: $('memoryContent').value.trim(),
+      tags: $('memoryTags').value.split(',').map(s => s.trim()).filter(Boolean),
+      project: $('memoryProject').value.trim() || null,
+    };
+    try {
+      if (id) await api(`/api/memories/${encodeURIComponent(id)}`, { method:'PUT', body: JSON.stringify(payload) });
+      else await api('/api/memories', { method:'POST', body: JSON.stringify(payload) });
+      fillMemoryForm(null);
+      await loadMemories(); await loadStats();
+    } catch (err) { showErr(err); }
+  });
+  $('memoryResetBtn').addEventListener('click', () => fillMemoryForm(null));
+  $('memorySearch').addEventListener('input', debounce(() => loadMemories().catch(showErr), 250));
+  $('memoryCategoryFilter').addEventListener('change', () => loadMemories().catch(showErr));
+  $('exportMemoryBtn').addEventListener('click', async () => {
+    const data = await api('/api/memories/export/all');
+    const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `t3-memories-${new Date().toISOString().slice(0,10)}.json`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+  $('importMemoryFile').addEventListener('change', async (e) => {
+    const file = e.target.files?.[0]; if (!file) return;
+    try {
+      const text = await file.text();
+      const data = JSON.parse(text);
+      const result = await api('/api/memories/import', { method:'POST', body: JSON.stringify(data) });
+      alert(`Import complete. Imported: ${result.imported}, Deduped: ${result.deduped}, Errors: ${(result.errors||[]).length}`);
+      await loadMemories(); await loadStats();
+    } catch (err) { showErr(err); }
+    e.target.value = '';
+  });
+
+  // Comms
+  $('refreshCommsBtn').addEventListener('click', () => loadMessages().catch(showErr));
+  $('commsTaskFilter').addEventListener('change', () => loadMessages().catch(showErr));
+
+  // Settings
+  $('settingsForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    try {
+      await api('/api/settings', { method:'PUT', body: JSON.stringify({
+        workspaceRoot: $('settingWorkspaceRoot').value.trim(),
+        maxClonesPerAgent: Number($('settingMaxClones').value),
+        maxParallelTasks: Number($('settingMaxParallel').value),
+        taskTimeoutMs: Number($('settingTimeout').value),
+        requireCommandApproval: $('settingApproval').checked,
+      })});
+      $('settingsStatus').textContent = 'Saved.';
+      await loadSettingsAndAudit(); await loadStats();
+    } catch (err) { $('settingsStatus').textContent = `Error: ${err.message}`; }
+  });
+
+  // Delegated actions
+  document.body.addEventListener('click', async (e) => {
+    const btn = e.target.closest('[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    const id = btn.dataset.id;
+    try {
+      if (action === 'clone') {
+        await api('/api/clones', { method:'POST', body: JSON.stringify({ parentId: id }) });
+        await loadAgents(); await loadStats();
+      } else if (action === 'remove-clone') {
+        if (!confirm(`Remove clone ${id}?`)) return;
+        await api(`/api/clones/${encodeURIComponent(id)}`, { method:'DELETE' });
+        await loadAgents(); await loadStats();
+      } else if (action === 'details') {
+        const agent = state.agents.find(a => a.id === id) || await api(`/api/agents/${encodeURIComponent(id)}`);
+        showModal(`Agent: ${agent.name}`, `<pre class="pre">${esc(JSON.stringify(agent, null, 2))}</pre>`);
+      } else if (action === 'task-details') {
+        const task = await api(`/api/tasks/${encodeURIComponent(id)}`);
+        state.latestTaskId = id;
+        showModal(`Task ${task.id}`, `<div style="margin-bottom:12px">${badgeForStatus(task.status)}</div><pre class="pre">${esc(JSON.stringify(task, null, 2))}</pre>`);
+        renderLatestTask();
+      } else if (action === 'task-approve') {
+        await api(`/api/tasks/${encodeURIComponent(id)}/approve`, { method:'POST' });
+        await refreshAll();
+      } else if (action === 'task-cancel') {
+        await api(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method:'POST' });
+        await refreshAll();
+      } else if (action === 'mem-edit') {
+        const mem = state.memories.find(m => m.id === id) || await api(`/api/memories/${encodeURIComponent(id)}`);
+        fillMemoryForm(mem);
+        setView('brain');
+        $('memoryTitle').focus();
+      } else if (action === 'mem-delete') {
+        if (!confirm('Delete this memory?')) return;
+        await api(`/api/memories/${encodeURIComponent(id)}`, { method:'DELETE' });
+        await loadMemories(); await loadStats();
+      }
+    } catch (err) { showErr(err); }
+  });
+}
+
+function showErr(err) { console.error(err); alert(err.message || String(err)); }
+function debounce(fn, ms) { let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); }; }
+
+async function init() {
+  bindUI();
+  connectEvents();
+  try {
+    await refreshAll();
+  } catch (e) {
+    console.error(e);
+    $('serverStatus').innerHTML = '<span class="dot dot-bad"></span><span>API error</span>';
+  }
+}
+
+init();
