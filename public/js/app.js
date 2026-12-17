@@ -1085,9 +1085,16 @@ function bindUI() {
             toast(`${agent.name} (${login.command})${detail}`, 'ok', 7000);
             if (login.authUrl) {
               showModal(`OAuth Login — ${agent.name}`, `
-                <p class="form-note" style="margin-bottom:12px">Complete sign-in in your browser using the official provider OAuth URL below, then click <strong>Re-detect</strong>.</p>
-                <div class="confirm-detail"><a href="${esc(login.authUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-hover)">${esc(login.authUrl)}</a></div>
+                <p class="form-note" style="margin-bottom:12px">Open the official OAuth link below to sign in, then click <strong>Re-detect</strong>.</p>
+                <div class="confirm-detail" style="margin-bottom:12px"><a href="${esc(login.authUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-hover)">${esc(login.authUrl)}</a></div>
+                <div class="inline-actions">
+                  <a class="btn btn-primary btn-sm" href="${esc(login.authUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open OAuth Page</a>
+                  <button type="button" class="btn btn-ghost btn-sm" id="copyOauthUrlBtn">Copy Link</button>
+                </div>
               `);
+              $('copyOauthUrlBtn')?.addEventListener('click', async (ev) => {
+                try { await navigator.clipboard.writeText(login.authUrl); ev.currentTarget.textContent = 'Copied ✓'; } catch {}
+              });
             }
           } else {
             toast(`OAuth failed for ${id}: ${login.error || 'unknown error'}`, 'err', 7000);

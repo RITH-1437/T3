@@ -83,15 +83,33 @@ export class BaseCLIAdapter {
 
     const child = spawn(inv.cmd, inv.args, {
       cwd,
-      env: { ...process.env },
+      env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
       shell: inv.shell,
       windowsHide: false, // allow OAuth browser/prompt launch cleanly on Windows
     });
 
+    const extractCleanUrl = (raw) => {
+      const stripped = String(raw || '')
+        .replace(/\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)/g, '') // OSC sequences (hyperlinks)
+        .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '');           // CSI color codes
+      const m = stripped.match(/https?:\/\/[^\s"'<>`\x00-\x1F\x7F]+/i);
+      if (!m) return null;
+      return m[0].replace(/[.,;:)\]]+$/, '');
+    };
+
     let output = '';
+    let authUrl = null;
+    let notifyUrl = null;
     const collect = (d) => {
       output += redactSecrets(d.toString('utf8'));
       if (output.length > 8000) output = output.slice(-8000);
+      if (!authUrl) {
+        const found = extractCleanUrl(output);
+        if (found) {
+          authUrl = found;
+          notifyUrl?.();
+        }
+      }
     };
     child.stdout?.on('data', collect);
     child.stderr?.on('data', collect);
@@ -99,21 +117,26 @@ export class BaseCLIAdapter {
       onComplete?.({ ok: code === 0, exitCode: code, output });
     });
 
-    // Wait briefly (up to 2.5s) to capture any printed OAuth URL or immediate completion
+    // Wait up to 4.5s (resolving immediately once a clean OAuth URL is captured or the CLI exits)
     await new Promise((r) => {
-      const t = setTimeout(r, 2500);
-      child.once('close', () => { clearTimeout(t); r(); });
-      child.once('error', () => { clearTimeout(t); r(); });
+      const done = () => { clearTimeout(t); r(); };
+      notifyUrl = done;
+      const t = setTimeout(done, 4500);
+      child.once('close', done);
+      child.once('error', done);
     });
 
-    const urlMatch = output.match(/https?:\/\/[^\s"'<>]+/i);
+    const cleanOut = output
+      .replace(/\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)/g, '')
+      .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '')
+      .trim();
     return {
       ok: true,
       started: true,
       pid: child.pid ?? null,
       command: `${this.cliCommand} ${loginArgs.join(' ')}`,
-      authUrl: urlMatch ? urlMatch[0] : null,
-      output: short(output.trim(), 600),
+      authUrl: authUrl || extractCleanUrl(cleanOut),
+      output: short(cleanOut, 600),
     };
   }
 
