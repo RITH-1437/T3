@@ -89,7 +89,7 @@ button { cursor: pointer; }
   width: 32px;
   height: 32px;
   border-radius: 8px;
-  background: linear-gradient(135deg, #6366f1, #8b5cf6);
+  background: var(--accent);
   color: #fff;
   display: flex;
   align-items: center;
@@ -399,7 +399,7 @@ button { cursor: pointer; }
   justify-content: center;
   font-weight: 700;
   font-size: 12px;
-  color: #09090b;
+  color: #ffffff;
   flex-shrink: 0;
 }
 .agent-name { font-weight: 600; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -694,7 +694,7 @@ textarea { resize: vertical; min-height: 84px; line-height: 1.5; }
 .collab-progress-meta { display: flex; justify-content: space-between; gap: 8px; font-family: var(--mono); font-size: 10px; color: var(--muted); margin-bottom: 4px; }
 .collab-ws-chip { color: var(--muted-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 160px; }
 .collab-progress-bar { height: 4px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
-.collab-progress-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--ok)); transition: width 0.25s ease; }
+.collab-progress-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.25s ease; }
 .collab-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 
 .collab-redirect-bar {

@@ -37,7 +37,7 @@ export const AGENT_DEFINITIONS = [
     provider: 'Anthropic Claude Code CLI',
     cliCommand: 'claude',
     capabilities: ['code', 'analysis', 'docs', 'review', 'planning'],
-    color: '#d97706',
+    color: '#d97757',
   },
   {
     id: 'agy',
@@ -45,6 +45,6 @@ export const AGENT_DEFINITIONS = [
     provider: 'Antigravity CLI',
     cliCommand: 'agy',
     capabilities: ['code', 'research', 'app-dev', 'terminal', 'browser'],
-    color: '#6366f1',
+    color: '#4285f4',
   },
 ];

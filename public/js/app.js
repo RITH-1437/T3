@@ -76,11 +76,18 @@ function badgeForStatus(status) {
   return `<span class="badge badge-muted">${esc(s || 'unknown')}</span>`;
 }
 
+function agentColor(agentOrId) {
+  const base = typeof agentOrId === 'string'
+    ? agentOrId.split('-')[0]
+    : (agentOrId?.parent_id || agentOrId?.id || '').split('-')[0];
+  return { codex: '#10a37f', claude: '#d97757', agy: '#4285f4' }[base] || '#71717a';
+}
+
 function agentIcon(agent) {
-  const map = { codex: ['C', '#4fd1a5'], claude: ['Cl', '#e7b06a'], agy: ['A', '#8fa2ff'] };
+  const map = { codex: ['Cx', '#10a37f'], claude: ['Cl', '#d97757'], agy: ['Ag', '#4285f4'] };
   const base = agent.parent_id || agent.id;
-  const [label, color] = map[base] || [agent.name.slice(0,2), '#999'];
-  return `<div class="agent-icon" style="background:${color}">${esc(label)}</div>`;
+  const [label, color] = map[base] || [agent.name.slice(0,2), '#71717a'];
+  return `<div class="agent-icon" style="background:${color};color:#fff">${esc(label)}</div>`;
 }
 
 function toast(message, kind = 'info', ttlMs = 4200) {
@@ -196,7 +203,7 @@ function agentCard(agent, { showControls = false } = {}) {
     </div>`;
   const stateCls = agent.status === 'busy' ? ' is-busy' : (agent.status === 'offline' ? ' is-offline' : '');
   return `
-  <div class="agent-card${stateCls}">
+  <div class="agent-card${stateCls}" style="border-top:2px solid ${agentColor(agent)}">
     <div class="agent-card-head">
       <div class="agent-id">
         ${agentIcon(agent)}

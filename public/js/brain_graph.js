@@ -16,11 +16,11 @@ const CATEGORY_COLORS = {
 };
 
 const SOURCE_COLORS = {
-  codex: '#10b981',
-  claude: '#f59e0b',
-  agy: '#6366f1',
-  t3: '#818cf8',
-  user: '#38bdf8',
+  codex: '#10a37f',
+  claude: '#d97757',
+  agy: '#4285f4',
+  t3: '#6366f1',
+  user: '#0ea5e9',
 };
 
 function colorForCategory(cat) {

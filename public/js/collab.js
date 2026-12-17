@@ -109,11 +109,11 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
   }
 
   function agentColor(id) {
-    if (id === 't3') return '#d7a86e';
-    if (id === 'user') return '#8ec7df';
+    if (id === 't3') return '#6366f1';
+    if (id === 'user') return '#0ea5e9';
     const base = String(id || '').split('-')[0];
-    const map = { codex: '#4fd1a5', claude: '#e7b06a', agy: '#8fa2ff' };
-    return map[base] || '#9aa6b2';
+    const map = { codex: '#10a37f', claude: '#d97757', agy: '#4285f4' };
+    return map[base] || '#71717a';
   }
 
   function statusBadge(status) {
@@ -256,7 +256,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     const items = [];
     items.push(`
       <button type="button" class="channel-item ${collab.channel === 'team' ? 'active' : ''}" data-collab-channel="team">
-        <div class="channel-avatar" style="background:#d7a86e;color:#111">#</div>
+        <div class="channel-avatar" style="background:#6366f1;color:#fff">#</div>
         <div class="channel-body">
           <div class="channel-row">
             <span class="channel-name">Team Chat</span>
@@ -280,7 +280,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       items.push(`
         <div class="channel-wrap ${collab.channel === ch ? 'active' : ''}">
           <button type="button" class="channel-item ${collab.channel === ch ? 'active' : ''}" data-collab-channel="${esc(ch)}">
-            <div class="channel-avatar" style="background:${agentColor(a.id)};color:#111">${esc(a.name.slice(0, 2).toUpperCase())}</div>
+            <div class="channel-avatar" style="background:${agentColor(a.id)};color:#fff">${esc(a.name.slice(0, 2).toUpperCase())}</div>
             <div class="channel-body">
               <div class="channel-row">
                 <span class="channel-name"><span class="dot ${dotCls}"></span> ${esc(a.name)}</span>
@@ -415,7 +415,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
 
     return `
       <div class="chat-msg kind-${esc(kind)} ${isUser ? 'from-user' : ''}">
-        <div class="chat-msg-avatar" style="background:${color};color:#111">${esc(agentLabel(from).slice(0, 2).toUpperCase())}</div>
+        <div class="chat-msg-avatar" style="background:${color};color:#fff">${esc(agentLabel(from).slice(0, 2).toUpperCase())}</div>
         <div class="chat-msg-body">
           <div class="chat-msg-head">
             <span class="chat-msg-from">${esc(agentLabel(from))}</span>
