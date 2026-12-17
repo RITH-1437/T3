@@ -1081,7 +1081,8 @@ function bindUI() {
         try {
           const { agent, login } = await api(`/api/agents/${encodeURIComponent(id)}/login`, { method: 'POST', body: '{}' });
           if (login.ok) {
-            toast(`OAuth sign-in started for ${agent.name} (${login.command}). Complete in browser.`, 'ok', 7000);
+            const detail = login.output ? ` — ${short(login.output, 140)}` : ' Complete in browser.';
+            toast(`${agent.name} (${login.command})${detail}`, 'ok', 7000);
             if (login.authUrl) {
               showModal(`OAuth Login — ${agent.name}`, `
                 <p class="form-note" style="margin-bottom:12px">Complete sign-in in your browser using the official provider OAuth URL below, then click <strong>Re-detect</strong>.</p>

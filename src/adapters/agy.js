@@ -8,11 +8,10 @@ export class AgyAdapter extends BaseCLIAdapter {
 
   checkAuthStatus(resolvedPath) {
     try {
-      const inv = resolveInvocation(this.cliCommand, resolvedPath, ['usage']);
+      // Official agy auth check: exits 0 if signed in (OAuth or configured provider), 1 otherwise.
+      const inv = resolveInvocation(this.cliCommand, resolvedPath, ['login', '--status']);
       const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
-      const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
-      // Require actual OAuth sign-in (agy usage succeeds with exit 0); API-key-only mode returns exit != 0.
-      if (r.status === 0 && !/not logged in|please login|sign in|unauthori[sz]ed|api key/i.test(out)) return 'authenticated';
+      if (r.status === 0) return 'authenticated';
     } catch {}
     return 'unauthorized';
   }
