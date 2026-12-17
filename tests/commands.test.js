@@ -95,6 +95,19 @@ test('slash control commands: parse, help, status, agents, clone, remember, mode
     const unknown = await orchestrator.sendChatMessage(session.id, { content: '/doesnotexist' });
     assert.equal(unknown.ok, false);
     assert.ok(unknown.message.includes('Unknown command'));
+
+    // Starting a new collaborative session with "Hello" should reply instantly using Shared Brain (0 heavy steps!)
+    const hello = await orchestrator.startCollabSession({ objective: 'Hello', mode: 'collaborative', workspace: tmp });
+    assert.equal(hello.session.status, 'completed');
+    assert.equal(hello.session.mode, 'chat');
+    assert.equal(hello.task.plan.steps.length, 0);
+    assert.ok(hello.task.result_text.includes('Shared Brain'));
+    assert.ok(hello.task.result_text.includes('Auth Rule'));
+
+    // A simple read-only question in collaborative mode should downgrade to 1 read-only step (not 9-step write pipeline)
+    const qPlan = orchestrator.planObjective('What is our auth rule?', { mode: 'collaborative' });
+    assert.equal(qPlan.mode, 'single');
+    assert.equal(qPlan.steps[0].writeCapable, false);
   } finally {
     archiveStore.close();
     db.close();

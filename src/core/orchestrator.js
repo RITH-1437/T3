@@ -17,6 +17,21 @@ const MAX_FOLLOWUPS_PER_SESSION = 6;
 const FINISHED_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 const FAILED_STEP_STATUSES = new Set(['failed', 'cancelled', 'skipped']);
 
+const CASUAL_GREETING_RE = /^(hi|hello|hey|yo|sup|hola|howdy|good\s+(morning|afternoon|evening)|how\s+are\s+you|what'?s\s+up|thanks|thank\s+you|thx|ok|okay|cool|nice)(\s+(all|team|everyone|there|t3|ceo|agents|guys))?[!.,?]*$/i;
+const BUILD_ACTION_RE = /\b(build|implement|create|fix|refactor|update|add|remove|delete|edit|write|migrate|audit|review|test|deploy|install|upgrade|optimize|debug|patch|change|modify|design|generate)\b/i;
+const SIMPLE_QUESTION_RE = /^((what|why|where|who|when|how|which|can|could|do|does|is|are|explain|summarize|tell\s+me|show\s+me|list|remember)\b|.*\?$)/i;
+
+function isCasualGreeting(text) {
+  return CASUAL_GREETING_RE.test(String(text || '').trim());
+}
+
+function isSimpleQuestion(text) {
+  const s = String(text || '').trim();
+  if (!s || s.length > 180) return false;
+  if (BUILD_ACTION_RE.test(s)) return false;
+  return SIMPLE_QUESTION_RE.test(s);
+}
+
 export class Orchestrator {
   constructor({ store, registry, settings, workspaceGuard, archiveStore = null, archiveBaseUrl = null }) {
     this.store = store;
@@ -367,7 +382,10 @@ export class Orchestrator {
     const requested = Array.isArray(options.agentIds) && options.agentIds.length
       ? options.agentIds
       : this._pickAgents(text, originals, options.mode);
-    const mode = options.mode || (requested.length > 1 ? 'parallel' : 'single');
+    let mode = options.mode || (requested.length > 1 ? 'parallel' : 'single');
+    // Don't run a heavy 9-step write pipeline for a simple read-only question
+    const simpleQ = mode === 'collaborative' && isSimpleQuestion(text);
+    if (simpleQ) mode = 'single';
     const cloneCount = Math.max(0, Math.min(Number(options.cloneCount || 0), this.getSettings().maxClonesPerAgent));
 
     // Include any pre-spawned clone IDs passed in options.cloneIds
@@ -565,13 +583,13 @@ export class Orchestrator {
       const agentId = activeRoster[0] || available[0]?.id || originals[0]?.id || 'codex';
       const s1 = {
         id: uid('step'),
-        kind: 'execute',
-        phase: 'implement',
-        role: 'single',
-        title: `Execute (${agentId})`,
+        kind: simpleQ ? 'chat' : 'execute',
+        phase: simpleQ ? 'chat' : 'implement',
+        role: simpleQ ? 'Read-only Q&A' : 'single',
+        title: simpleQ ? `Answer using Shared Brain (${agentId})` : `Execute (${agentId})`,
         agentId,
-        writeCapable: true,
-        prompt: this._promptFor(agentId, text, 'single'),
+        writeCapable: !simpleQ,
+        prompt: simpleQ ? text : this._promptFor(agentId, text, 'single'),
         status: 'pending',
         progress: 0,
         dependsOn: [],
@@ -787,6 +805,67 @@ export class Orchestrator {
   }
 
   async startCollabSession(opts) {
+    const rawText = String(opts?.objective || '').trim();
+    // Instant zero-token CEO T3 greeting using Shared Second Brain — never launch a 9-step pipeline for "Hello"!
+    if (isCasualGreeting(rawText)) {
+      const resolvedWorkspace = opts.workspace || this.getSettings().workspaceRoot;
+      const readyAgents = this.registry.list().filter(a => a.type === 'original' && a.status !== 'offline');
+      const recentMems = this.store.listMemories({ limit: 3 });
+      const totalMems = this.store.stats()?.memories || recentMems.length;
+      const sessionId = uid('sess');
+      const task = this.store.createTask({
+        objective: rawText,
+        status: 'completed',
+        plan: { objective: rawText, mode: 'chat', steps: [], participants: readyAgents.map(a => a.id), requiresApproval: false },
+        created_by: opts.createdBy || 'user',
+        approved: true,
+        workspace: resolvedWorkspace,
+        session_id: sessionId,
+      });
+      const session = this.store.createSession({
+        id: sessionId,
+        task_id: task.id,
+        title: short(rawText, 88),
+        objective: rawText,
+        workspace: resolvedWorkspace,
+        mode: 'chat',
+        status: 'completed',
+        participants: readyAgents.map(a => a.id),
+        plan: task.plan,
+        memory_ids: recentMems.map(m => m.id),
+      });
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: task.id,
+        channel: 'team',
+        from_agent_id: opts.createdBy || 'user',
+        to_agent_id: 't3',
+        kind: 'user',
+        content: rawText,
+      });
+      const brainSummary = recentMems.length
+        ? `\nShared Brain (${totalMems} memories) — recent: ${recentMems.map(m => `\`${short(m.title, 44)}\``).join(', ')}.`
+        : `\nShared Brain ready (${totalMems} memories).`;
+      const greetingReply = /^(thanks|thank\s+you|thx|ok|okay|cool|nice)/i.test(rawText)
+        ? `Got it! Let me know what you'd like to do next.${brainSummary}`
+        : `Hi! I'm CEO T3. Team ready: ${readyAgents.length ? readyAgents.map(a => a.name).join(', ') : 'no local CLIs detected'}.${brainSummary}\nTell me what to build, fix, or review — or type \`/help\` for control commands.`;
+      this.store.updateTask(task.id, { status: 'completed', result_text: greetingReply, finished_at: now() });
+      this.store.updateSession(sessionId, { status: 'completed', final_summary: greetingReply, finished_at: now() });
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: task.id,
+        channel: 'team',
+        from_agent_id: 't3',
+        to_agent_id: 'user',
+        kind: 'system',
+        content: greetingReply,
+        metadata: { quickReply: true, memoryIds: recentMems.map(m => m.id) },
+      });
+      emit('session:update', this.store.getSession(sessionId));
+      emit('task:update', this.store.getTask(task.id));
+      return { session: this.store.getSession(sessionId), task: this.store.getTask(task.id) };
+    }
+
     const taskWithSession = await this.submitObjective({
       ...opts,
       mode: opts.mode || 'collaborative',
@@ -1179,14 +1258,16 @@ export class Orchestrator {
     });
 
     // Instant zero-token CEO T3 reply for casual greetings/small-talk in #team (don't burn real CLI tokens on "hi"!)
-    const isCasualGreeting = !target || target === 't3' || target === 'team';
-    if (isCasualGreeting && /^(hi|hello|hey|yo|sup|hola|good\s+(morning|afternoon|evening)|thanks|thank\s+you|thx|ok|okay|cool|nice)(\s+(all|team|everyone|there|t3|agents|guys))?[!.,?]*$/i.test(text)) {
+    const isCasual = !target || target === 't3' || target === 'team';
+    if (isCasual && isCasualGreeting(text)) {
       const ready = this.registry.list()
         .filter(a => a.type === 'original' && a.status !== 'offline')
         .map(a => a.name);
+      const recentMems = this.store.listMemories({ limit: 2 });
+      const brainHint = recentMems.length ? ` Shared Brain: ${recentMems.map(m => `\`${short(m.title, 36)}\``).join(', ')}.` : '';
       const replyText = /^(thanks|thank\s+you|thx|ok|okay|cool|nice)/i.test(text)
         ? `Got it! Let me know when you're ready for the next task.`
-        : `Hi! Team ready: ${ready.length ? ready.join(', ') : 'no local CLIs detected'}. Share a task, mention \`@codex\` / \`@claude\` / \`@agy\`, or type \`/help\`.`;
+        : `Hi! Team ready: ${ready.length ? ready.join(', ') : 'no local CLIs detected'}.${brainHint} Share a task, mention \`@codex\` / \`@claude\` / \`@agy\`, or type \`/help\`.`;
       this.postCollabMessage({
         session_id: sessionId,
         task_id: session.task_id,
