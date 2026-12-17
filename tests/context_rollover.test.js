@@ -81,14 +81,15 @@ test('100k-token context rollover imports full history to Archive Port, clears l
     assert.ok(res.clearedTokens >= 100_000);
     assert.equal(res.clearedMessages, 6);
 
-    // 4. Verify live session was cleared down to a single Continuity Rollover message
+    // 4. Verify live session was cleared down to a single clean 1-line rollover notice
     const after = orchestrator.getSessionContextUsage(session.id);
-    assert.ok(after.tokens < 2_000, `expected < 2k tokens after clear, got ${after.tokens}`);
+    assert.ok(after.tokens < 200, `expected < 200 tokens after clear, got ${after.tokens}`);
     assert.equal(after.messageCount, 1);
     const liveMsgs = store.listCollabMessages({ session_id: session.id });
     assert.equal(liveMsgs.length, 1);
-    assert.ok(liveMsgs[0].content.includes('strict rate limiting on /api/login'));
-    assert.ok(liveMsgs[0].content.includes('HttpOnly SameSite=Strict'));
+    assert.ok(liveMsgs[0].content.includes('Auto-cleared'));
+    assert.ok(liveMsgs[0].metadata.summary.includes('strict rate limiting on /api/login'));
+    assert.ok(liveMsgs[0].metadata.summary.includes('HttpOnly SameSite=Strict'));
 
     // 5. Verify full raw messages were imported into the secondary Archive Port
     const archivedList = await (await fetch(`${archiveBaseUrl}/archive/sessions/${encodeURIComponent(session.id)}?includeMessages=1`)).json();

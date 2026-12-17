@@ -187,8 +187,12 @@ export class Orchestrator {
         if (memoryId) emit('memory:created', { memory: mem });
       } catch {}
 
-      // Clear bloated messages from live session and insert fresh Continuity Brief
+      // Clear bloated messages from live session and insert a single clean 1-line rollover notice
       const clearedCount = this.store.clearCollabMessages(sessionId);
+      const isAuto = !force;
+      const noticeText = isAuto
+        ? `Auto-cleared at ${tokens.toLocaleString()} / ${limit.toLocaleString()} tokens (${clearedCount} msg(s) archived${imported.id ? ` as ${imported.id}` : ''}). Agents still remember prior intent via Archive Port & Shared Brain.`
+        : `Chat cleared (${clearedCount} msg(s), ${tokens.toLocaleString()} tok archived${imported.id ? ` as ${imported.id}` : ''}). Agents still remember prior intent via Archive Port & Shared Brain.`;
       const rolloverMsg = this.store.createCollabMessage({
         session_id: sessionId,
         task_id: session.task_id ?? null,
@@ -196,7 +200,7 @@ export class Orchestrator {
         from_agent_id: 't3',
         to_agent_id: null,
         kind: 'system',
-        content: `Context reached ${tokens.toLocaleString()} tokens (limit ${limit.toLocaleString()}). Cleared ${clearedCount} message(s) and imported full history to Archive Port${imported.archiveUrl ? ` (${imported.archiveUrl})` : ''}.\n\n${finalSummary}`,
+        content: noticeText,
         metadata: {
           contextRollover: true,
           archiveId: imported.id || null,
@@ -204,6 +208,7 @@ export class Orchestrator {
           clearedTokens: tokens,
           clearedMessages: clearedCount,
           memoryId,
+          summary: finalSummary,
         },
       });
 

@@ -22,13 +22,23 @@ export function estimateMessagesTokens(messages = []) {
  * the 100k-token context is cleared and imported into the Archive Port.
  */
 export function buildContinuitySummary({ session, messages = [], archiveId = null, archiveUrl = null }) {
+  // Deduplicate mirrored team/agent channel copies so each message appears once
+  const seen = new Set();
+  const uniqueMsgs = [];
+  for (const m of messages) {
+    const sig = `${m.from_agent_id || ''}|${m.kind || ''}|${String(m.content || '').trim()}`;
+    if (seen.has(sig)) continue;
+    seen.add(sig);
+    uniqueMsgs.push(m);
+  }
+
   const lines = [];
   lines.push(`# Continuity Brief (Archived prior context${archiveId ? ` · ${archiveId}` : ''})`);
   if (session?.objective) lines.push(`Original Objective: ${session.objective}`);
   if (session?.workspace) lines.push(`Workspace: ${session.workspace}`);
   if (archiveUrl) lines.push(`Full Transcript Archive: ${archiveUrl}`);
 
-  const userGoals = messages.filter(m => m.from_agent_id === 'user' || m.kind === 'control');
+  const userGoals = uniqueMsgs.filter(m => m.from_agent_id === 'user' || m.kind === 'control');
   if (userGoals.length) {
     lines.push('');
     lines.push('## What the User Requested / Directed Previously');
@@ -37,7 +47,7 @@ export function buildContinuitySummary({ session, messages = [], archiveId = nul
     }
   }
 
-  const decisions = messages.filter(m => ['decision', 'plan'].includes(m.kind));
+  const decisions = uniqueMsgs.filter(m => ['decision', 'plan'].includes(m.kind));
   if (decisions.length) {
     lines.push('');
     lines.push('## Key Decisions & Plans');
@@ -46,7 +56,7 @@ export function buildContinuitySummary({ session, messages = [], archiveId = nul
     }
   }
 
-  const findings = messages.filter(m => ['finding', 'review', 'summary'].includes(m.kind));
+  const findings = uniqueMsgs.filter(m => ['finding', 'review', 'summary'].includes(m.kind));
   if (findings.length) {
     lines.push('');
     lines.push('## Key Findings & Verification Results');
@@ -55,7 +65,7 @@ export function buildContinuitySummary({ session, messages = [], archiveId = nul
     }
   }
 
-  const recentOutputs = messages.filter(m => !['system', 'control'].includes(m.kind)).slice(-4);
+  const recentOutputs = uniqueMsgs.filter(m => !['system', 'control'].includes(m.kind)).slice(-4);
   if (recentOutputs.length) {
     lines.push('');
     lines.push('## Most Recent Context Before Rollover');
