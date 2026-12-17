@@ -51,6 +51,18 @@ archiveServer.on('error', (err) => {
   console.warn(`[T3] Context Archive Port (${settings.archivePort}) warning: ${err.message} — using direct archive DB fallback.`);
 });
 
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`[T3] Port ${settings.port} on ${settings.host} is already in use. Stop the other T3 process or set T3_PORT=<other_port>.`);
+  } else {
+    console.error(`[T3] Server error: ${err.message}`);
+  }
+  try { archiveServer.shutdown(); } catch {}
+  try { archiveStore.close(); } catch {}
+  try { db.close(); } catch {}
+  process.exit(1);
+});
+
 server.listen(settings.port, settings.host, () => {
   const base = `http://${settings.host.includes(':') ? `[${settings.host}]` : settings.host}:${settings.port}`;
   console.log(`[T3] Command Center v${T3_VERSION} running at ${base}`);
