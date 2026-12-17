@@ -233,8 +233,9 @@
             <div class="live-banner" id="collabLiveBanner" hidden></div>
 
             <form class="chat-composer" id="collabComposerForm">
+              <div class="cmd-palette" id="collabCmdPalette" hidden role="listbox" aria-label="Control commands"></div>
               <div class="composer-row">
-                <textarea id="collabComposerInput" rows="2" placeholder="Describe your task for CEO T3... (Enter to send, Shift+Enter for newline)"></textarea>
+                <textarea id="collabComposerInput" rows="2" placeholder="Describe your task or type / for control commands... (Enter to send)"></textarea>
                 <button type="submit" class="btn btn-primary composer-send" id="collabComposerSubmit">Launch Team</button>
               </div>
               <div class="composer-bar">
@@ -247,7 +248,10 @@
                   </select>
                   <div class="agent-chips" id="collabAgentChips"></div>
                 </div>
-                <button type="button" class="btn btn-ghost btn-xs" id="collabOptionsToggle" aria-expanded="false">Options &#9662;</button>
+                <div class="inline-actions">
+                  <button type="button" class="btn btn-ghost btn-xs" id="collabCmdBtn" title="Browse slash control commands">/ Commands</button>
+                  <button type="button" class="btn btn-ghost btn-xs" id="collabOptionsToggle" aria-expanded="false">Options &#9662;</button>
+                </div>
               </div>
               <div class="composer-extra" id="collabExtraOptions" hidden>
                 <label class="mini-opt" title="Shadow clones per selected agent">

@@ -4,6 +4,7 @@ import { sanitizeForMemory, shouldRequireApproval, evaluateObjectiveSafety } fro
 import { short } from './utils.js';
 import { WorkspaceGuard, snapshotDirectory } from './workspace_guard.js';
 import { parseAgentDirectives, buildCollaborationPrompt, resolveTargetMention, cleanAgentReply, CONCISE_REPLY_RULE } from './agent_communicator.js';
+import { CONTROL_COMMANDS, parseControlCommand, executeControlCommand } from './commands.js';
 import {
   DEFAULT_CONTEXT_TOKEN_LIMIT,
   estimateMessagesTokens,
@@ -1037,11 +1038,50 @@ export class Orchestrator {
     return { ok: true, sessionId, targetAgentId, redirects: ctrl.redirects };
   }
 
+  listControlCommands() {
+    return CONTROL_COMMANDS;
+  }
+
+  async runControlCommand(rawText, { sessionId = null, channel = 'team', postToChat = true } = {}) {
+    const res = await executeControlCommand(this, rawText, { sessionId });
+    if (!res.handled) return res;
+
+    if (res.data?.clone) emit('agent:update', res.data.clone);
+    if (res.data?.agent) emit('agent:update', res.data.agent);
+    if (Array.isArray(res.data?.results)) {
+      for (const r of res.data.results) {
+        if (r?.agent) emit('agent:update', r.agent);
+      }
+    }
+    if (res.data?.memory) emit('memory:created', { memory: res.data.memory });
+
+    if (sessionId && postToChat && !['compact', 'clear'].includes(res.command)) {
+      const session = this.store.getSession(sessionId);
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: session?.task_id ?? null,
+        channel,
+        from_agent_id: 't3',
+        to_agent_id: 'user',
+        kind: 'control',
+        content: res.message,
+        metadata: { command: res.command, ok: res.ok },
+      });
+    }
+    return res;
+  }
+
   async sendChatMessage(sessionId, { channel = 'team', toAgentId = null, content }) {
     const session = this.store.getSession(sessionId);
     if (!session) throw new Error('Session not found');
     const text = String(content || '').trim();
     if (!text) throw new Error('Message content is required');
+
+    // Intercept slash control commands (/pause, /stop, /compact, /status, /clone, /test, /help, etc.)
+    if (parseControlCommand(text)) {
+      const cmdRes = await this.runControlCommand(text, { sessionId, channel, postToChat: true });
+      return { command: cmdRes.command, ok: cmdRes.ok, message: cmdRes.message, data: cmdRes.data };
+    }
 
     const allAgents = this.registry.list();
     const mention = resolveTargetMention(text, allAgents);

@@ -70,6 +70,8 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     composerNewMode: false,
     unreadByChannel: new Map(),
     liveStreamSnippets: new Map(), // agentId -> { text, updatedAt }
+    commands: [],
+    cmdActiveIndex: 0,
     ws: null,
     wsConnected: false,
   };
@@ -982,6 +984,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     // Main composer submit
     $('collabComposerForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      hideCmdPalette();
       const input = $('collabComposerInput');
       const text = input.value.trim();
       if (!text) return;
@@ -989,6 +992,26 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       const submitBtn = $('collabComposerSubmit');
       if (submitBtn) submitBtn.disabled = true;
       try {
+        // Handle slash control commands (/help, /status, /pause, /stop, /compact, /clone, /test, /remember, /model...)
+        if (text.startsWith('/')) {
+          if (collab.activeSession && !collab.composerNewMode) {
+            await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/messages`, {
+              method: 'POST',
+              body: JSON.stringify({ channel: collab.channel, content: text }),
+            });
+            input.value = '';
+          } else {
+            const res = await api('/api/commands', {
+              method: 'POST',
+              body: JSON.stringify({ command: text, sessionId: collab.activeSessionId || null, channel: collab.channel }),
+            });
+            input.value = '';
+            notify(res.message?.replace(/\*\*/g, '').replace(/`/g, '') || `Command /${res.command} done.`, res.ok ? 'ok' : 'warn');
+            onGlobalRefresh?.({ event: 'agent:update' });
+          }
+          return;
+        }
+
         if (!collab.activeSession || collab.composerNewMode) {
           const isDirectChannel = collab.channel.startsWith('agent:');
           const directAgentId = isDirectChannel ? collab.channel.slice('agent:'.length) : null;
@@ -1037,8 +1060,96 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       }
     });
 
-    // Enter sends, Shift+Enter inserts newline
+    // Slash command palette helpers
+    function getFilteredCommands(val) {
+      if (!val.startsWith('/')) return [];
+      const token = val.slice(1).split(/\s+/)[0].toLowerCase();
+      if (val.includes(' ')) return [];
+      return (collab.commands || []).filter(c => c.name.startsWith(token));
+    }
+
+    function hideCmdPalette() {
+      const pal = $('collabCmdPalette');
+      if (pal) pal.hidden = true;
+    }
+
+    function applyCmdSelection(cmd) {
+      const inp = $('collabComposerInput');
+      if (!inp || !cmd) return;
+      const needsArgs = /<|\[/.test(cmd.usage);
+      inp.value = needsArgs ? `/${cmd.name} ` : `/${cmd.name}`;
+      hideCmdPalette();
+      inp.focus();
+      if (!needsArgs) $('collabComposerForm')?.requestSubmit();
+    }
+
+    function renderCmdPalette(val) {
+      const pal = $('collabCmdPalette');
+      if (!pal) return;
+      const list = getFilteredCommands(val);
+      if (!list.length) { pal.hidden = true; return; }
+      collab.cmdActiveIndex = Math.max(0, Math.min(collab.cmdActiveIndex, list.length - 1));
+      pal.innerHTML = list.map((c, idx) => `
+        <button type="button" class="cmd-item ${idx === collab.cmdActiveIndex ? 'active' : ''}" data-cmd-pick="${esc(c.name)}">
+          <span class="cmd-usage">${esc(c.usage)}</span>
+          <span class="cmd-desc">${esc(c.description)}</span>
+        </button>
+      `).join('');
+      pal.hidden = false;
+    }
+
+    $('collabCmdBtn')?.addEventListener('click', () => {
+      const inp = $('collabComposerInput');
+      const pal = $('collabCmdPalette');
+      if (!inp || !pal) return;
+      if (!pal.hidden) { hideCmdPalette(); return; }
+      if (!inp.value.startsWith('/')) inp.value = '/';
+      collab.cmdActiveIndex = 0;
+      renderCmdPalette(inp.value);
+      inp.focus();
+    });
+
+    $('collabCmdPalette')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cmd-pick]');
+      if (!btn) return;
+      const cmd = (collab.commands || []).find(c => c.name === btn.dataset.cmdPick);
+      applyCmdSelection(cmd);
+    });
+
+    $('collabComposerInput')?.addEventListener('input', (e) => {
+      collab.cmdActiveIndex = 0;
+      renderCmdPalette(e.target.value);
+    });
+
+    // Enter sends (or picks command when palette is open), Shift+Enter inserts newline
     $('collabComposerInput')?.addEventListener('keydown', (e) => {
+      const pal = $('collabCmdPalette');
+      const palOpen = pal && !pal.hidden;
+      if (palOpen) {
+        const list = getFilteredCommands(e.target.value);
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          collab.cmdActiveIndex = (collab.cmdActiveIndex + 1) % Math.max(1, list.length);
+          renderCmdPalette(e.target.value);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          collab.cmdActiveIndex = (collab.cmdActiveIndex - 1 + Math.max(1, list.length)) % Math.max(1, list.length);
+          renderCmdPalette(e.target.value);
+          return;
+        }
+        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+          e.preventDefault();
+          applyCmdSelection(list[collab.cmdActiveIndex]);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          hideCmdPalette();
+          return;
+        }
+      }
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         $('collabComposerForm')?.requestSubmit();
@@ -1129,6 +1240,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     state: collab,
     init() {
       bindEvents();
+      api('/api/commands').then(list => { if (Array.isArray(list)) collab.commands = list; }).catch(() => {});
     },
     setOpen,
     emitIndicators,

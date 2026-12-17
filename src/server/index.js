@@ -289,6 +289,23 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         return json(res, 200, result);
       }
 
+      // Control Commands
+      if (method === 'GET' && pathname === '/api/commands') {
+        return json(res, 200, orchestrator.listControlCommands());
+      }
+      if (method === 'POST' && pathname === '/api/commands') {
+        const body = await readBody(req);
+        const raw = String(body.command || body.content || '').trim();
+        if (!raw) throw new HttpError(400, 'command is required');
+        const result = await orchestrator.runControlCommand(raw, {
+          sessionId: body.sessionId || null,
+          channel: body.channel || 'team',
+          postToChat: body.postToChat !== false,
+        });
+        if (!result.handled) throw new HttpError(400, 'Not a valid slash command (must start with /)');
+        return json(res, result.ok ? 200 : 400, result);
+      }
+
       // Collaboration Sessions (Live Multi-Agent Chat)
       if (method === 'GET' && pathname === '/api/sessions') {
         return json(res, 200, store.listSessions(100));
