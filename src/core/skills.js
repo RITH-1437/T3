@@ -146,12 +146,27 @@ export class SkillManager {
     return { removed: slug };
   }
 
-  formatForPrompt(agentId) {
+  formatForPrompt(agentId, contextText = '', maxSkills = 5) {
     const list = this.forAgent(agentId);
     if (!list.length) return '';
-    const lines = ['Active Agent Skills (follow these strictly):'];
-    for (const s of list.slice(0, 6)) {
-      lines.push(`- [${s.name}] ${short(s.content.replace(/\n+/g, ' '), 320)}`);
+
+    const ctxWords = new Set(
+      String(contextText || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3)
+    );
+    const scored = list.map(s => {
+      const hay = `${s.name} ${s.description} ${s.content}`.toLowerCase();
+      let score = s.id === 't3-team-protocol' ? 1000 : (s.id === 't3-prompt-token-saver' ? 500 : 0);
+      for (const w of ctxWords) {
+        if (hay.includes(w)) score += 10;
+      }
+      return { s, score };
+    });
+    scored.sort((a, b) => b.score - a.score || a.s.name.localeCompare(b.s.name));
+    const chosen = scored.slice(0, maxSkills).map(x => x.s);
+
+    const lines = [`Active Agent Skills (${chosen.length}/${list.length} matched — follow strictly):`];
+    for (const s of chosen) {
+      lines.push(`- [${s.name}] ${short(s.content.replace(/\n+/g, ' '), 240)}`);
     }
     return lines.join('\n');
   }

@@ -214,7 +214,7 @@ function agentCard(agent, { showControls = false } = {}) {
       <div class="meta-item"><div class="meta-k">Type</div><div class="meta-v">${esc(agent.type)}${isClone ? ` (${esc(agent.parent_id)})` : ''}</div></div>
     </div>
     <div class="agent-caps">${(agent.capabilities||[]).map(c => `<span class="cap">${esc(c)}</span>`).join('')}</div>
-    ${(agent.skills||[]).length ? `<div class="agent-skills" title="Active skills injected into this agent">${agent.skills.map(s => `<span class="skill-pill">&#9889; ${esc(s.name)}</span>`).join('')}</div>` : ''}
+    ${(agent.skills||[]).length ? `<div class="agent-skills" title="${esc(agent.skills.map(s => s.name).join(', '))}">${agent.skills.slice(0, 4).map(s => `<span class="skill-pill">&#9889; ${esc(s.name)}</span>`).join('')}${agent.skills.length > 4 ? `<span class="cap">+${agent.skills.length - 4} skills</span>` : ''}</div>` : ''}
     ${pingRow}
     <div class="agent-path" title="${esc(detectedPath)}">${esc(detectedPath)}</div>
     ${actions}

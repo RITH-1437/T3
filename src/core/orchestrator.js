@@ -1471,7 +1471,10 @@ export class Orchestrator {
         }).catch(() => [])
       : [];
 
-    const agentSkillsText = this.registry.skillManager?.formatForPrompt(agent.parent_id || agent.id) || '';
+    const agentSkillsText = this.registry.skillManager?.formatForPrompt(
+      agent.parent_id || agent.id,
+      `${task.objective || ''} ${step.title || ''} ${step.prompt || ''}`
+    ) || '';
 
     const prompt = sessionId
       ? buildCollaborationPrompt({

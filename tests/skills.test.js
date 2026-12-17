@@ -5,20 +5,18 @@ import os from 'node:os';
 import path from 'node:path';
 import { SkillManager, DEFAULT_SKILLS_DIR } from '../src/core/skills.js';
 
-test('built-in skills are loaded and assigned to all 3 main agents (codex, claude, agy)', () => {
+test('built-in skills are loaded (20 skills) and assigned to all 3 main agents (codex, claude, agy)', () => {
   const sm = new SkillManager(DEFAULT_SKILLS_DIR);
   const all = sm.list();
-  assert.ok(all.length >= 4, `expected at least 4 built-in skills, got ${all.length}`);
+  assert.equal(all.length, 20, `expected 20 built-in skills, got ${all.length}`);
 
   for (const agentId of ['codex', 'claude', 'agy', 'codex-1', 'claude-2', 'agy-1']) {
     const assigned = sm.forAgent(agentId);
-    assert.ok(assigned.some(s => s.id === 't3-team-protocol'), `${agentId} missing t3-team-protocol`);
-    assert.ok(assigned.some(s => s.id === 't3-code-review'), `${agentId} missing t3-code-review`);
-    assert.ok(assigned.some(s => s.id === 't3-safe-refactor'), `${agentId} missing t3-safe-refactor`);
-    assert.ok(assigned.some(s => s.id === 't3-architecture-audit'), `${agentId} missing t3-architecture-audit`);
-    const promptBlock = sm.formatForPrompt(agentId);
+    assert.equal(assigned.length, 20, `${agentId} should have all 20 skills`);
+    const promptBlock = sm.formatForPrompt(agentId, 'fix SQL injection security bug and add unit tests');
     assert.ok(promptBlock.includes('Active Agent Skills'));
     assert.ok(promptBlock.includes('t3-team-protocol'));
+    assert.ok(promptBlock.includes('t3-security-audit') || promptBlock.includes('t3-database-sql'));
   }
 });
 
