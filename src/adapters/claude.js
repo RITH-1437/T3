@@ -93,7 +93,8 @@ export class ClaudeAdapter extends BaseCLIAdapter {
       const inv = resolveInvocation(this.cliCommand, resolvedPath, ['auth', 'status']);
       const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
       const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
-      if (/"loggedIn"\s*:\s*true/i.test(out)) return 'authenticated';
+      // Require real OAuth login (claude.ai), not bare API key
+      if (/"loggedIn"\s*:\s*true/i.test(out) && !/"authMethod"\s*:\s*"api_?key"/i.test(out)) return 'authenticated';
     } catch {}
     return 'unauthorized';
   }

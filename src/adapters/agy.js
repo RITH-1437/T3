@@ -11,7 +11,8 @@ export class AgyAdapter extends BaseCLIAdapter {
       const inv = resolveInvocation(this.cliCommand, resolvedPath, ['usage']);
       const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
       const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
-      if ((r.status === 0 || /gemini api key|quota|plan|credits/i.test(out)) && !/not logged in|please login|sign in|unauthori[sz]ed/i.test(out)) return 'authenticated';
+      // Require actual OAuth sign-in (agy usage succeeds with exit 0); API-key-only mode returns exit != 0.
+      if (r.status === 0 && !/not logged in|please login|sign in|unauthori[sz]ed|api key/i.test(out)) return 'authenticated';
     } catch {}
     return 'unauthorized';
   }
