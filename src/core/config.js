@@ -45,9 +45,25 @@ export const AGENT_DEFINITIONS = [
   {
     id: 'agy',
     name: 'Antigravity',
-    provider: 'Antigravity CLI',
+    provider: 'Google Antigravity CLI',
     cliCommand: 'agy',
     capabilities: ['code', 'research', 'app-dev', 'terminal', 'browser'],
     color: '#4285f4',
+  },
+  {
+    id: 'gemini',
+    name: 'Gemini',
+    provider: 'Google Gemini (CLI / API)',
+    cliCommand: 'gemini',
+    capabilities: ['code', 'research', 'analysis', 'docs', 'planning'],
+    color: '#1a73e8',
+  },
+  {
+    id: 'opencode',
+    name: 'OpenCode',
+    provider: 'OpenCode CLI',
+    cliCommand: 'opencode',
+    capabilities: ['code', 'refactor', 'review', 'tests', 'terminal'],
+    color: '#16a34a',
   },
 ];

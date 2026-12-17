@@ -19,6 +19,8 @@ const SOURCE_COLORS = {
   codex: '#10a37f',
   claude: '#d97757',
   agy: '#4285f4',
+  gemini: '#1a73e8',
+  opencode: '#16a34a',
   t3: '#6366f1',
   user: '#0ea5e9',
 };

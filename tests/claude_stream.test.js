@@ -66,3 +66,24 @@ test('runPrompt returns the result text and marks is_error results as failed', a
   assert.equal(bad.status, 'failed');
   assert.equal(bad.error, 'Hit the turn limit');
 });
+
+test('runPrompt keeps multi-byte characters split across chunks and redacts split secrets', async () => {
+  const a = new ClaudeAdapter({ id: 'claude', cliCommand: 'claude' });
+  a.detect = () => ({ installed: true, path: process.execPath });
+  const secret = 'sk-' + 'A'.repeat(40);
+  const out = [delta('สวัสดี ▸ '), delta(secret), JSON.stringify({ type: 'result', is_error: false, result: `สวัสดี ▸ ${secret}` })].join('\n') + '\n';
+  const buf = Buffer.from(out, 'utf8');
+  // Cut inside a 3-byte Thai character and inside the secret, flushing between writes.
+  const thaiCut = buf.indexOf(Buffer.from('ส', 'utf8')) + 1;
+  const secretCut = buf.indexOf(Buffer.from(secret)) + 20;
+  const parts = [buf.subarray(0, thaiCut), buf.subarray(thaiCut, secretCut), buf.subarray(secretCut)].map(b => b.toString('base64'));
+  const body = `const p=${JSON.stringify(parts)};let i=0;const next=()=>{if(i<p.length)process.stdout.write(Buffer.from(p[i++],'base64'),()=>setTimeout(next,30));};next();`;
+  a.buildRunArgs = () => ({ args: ['-e', `process.stdin.resume();process.stdin.on('end',()=>{${body}});`], stdin: 'x' });
+  const live = [];
+  const res = await a.runPrompt('x', { onStdout: (t) => live.push(t), timeoutMs: 20000 });
+  const shown = live.join('');
+  assert.ok(!shown.includes('\uFFFD') && !res.output.includes('\uFFFD'));
+  assert.ok(shown.startsWith('สวัสดี ▸ '));
+  assert.ok(!res.output.includes(secret) && !res.rawStdout.includes(secret));
+  assert.ok(res.output.includes('***REDACTED***'));
+});

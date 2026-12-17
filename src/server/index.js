@@ -6,6 +6,7 @@ import { bus } from '../core/events.js';
 import { withinWorkspace } from '../core/utils.js';
 import { NativeWebSocketServer } from './ws.js';
 import { createRequestGuard, SECURITY_HEADERS, AUTH_COOKIE } from './security.js';
+import { MCPManager } from '../core/mcp.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '../../public');
@@ -128,6 +129,7 @@ function serveStatic(req, res) {
 }
 
 export function createServer({ store, registry, orchestrator, settings = {} }) {
+  const mcp = new MCPManager(store);
   const sseClients = new Set();
   let wss = null;
   const guard = createRequestGuard({
@@ -290,7 +292,41 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         return json(res, 200, result);
       }
 
-      // Skills (assigned across main agents: codex, claude, agy)
+      // MCP Servers (stdio & HTTP JSON-RPC)
+      if (method === 'GET' && pathname === '/api/mcp') {
+        return json(res, 200, mcp.list());
+      }
+      if (method === 'POST' && pathname === '/api/mcp') {
+        const body = await readBody(req);
+        const saved = mcp.save(body);
+        orchestrator.audit('user', 'mcp.saved', 'mcp', saved.id, { transport: saved.transport });
+        return json(res, 201, saved);
+      }
+      const mcpConnectMatch = pathname.match(/^\/api\/mcp\/([^/]+)\/connect$/);
+      if (mcpConnectMatch && method === 'POST') {
+        const id = decodeURIComponent(mcpConnectMatch[1]);
+        const result = await mcp.connect(id);
+        orchestrator.audit('user', 'mcp.connected', 'mcp', id, { ok: result.ok, tools: result.tools.length });
+        return json(res, 200, result);
+      }
+      const mcpCallMatch = pathname.match(/^\/api\/mcp\/([^/]+)\/call$/);
+      if (mcpCallMatch && method === 'POST') {
+        const id = decodeURIComponent(mcpCallMatch[1]);
+        const body = await readBody(req);
+        if (!body.tool) throw new HttpError(400, 'tool name is required');
+        const result = await mcp.callTool(id, body.tool, body.arguments || {});
+        orchestrator.audit('user', 'mcp.tool_called', 'mcp', id, { tool: body.tool });
+        return json(res, 200, result);
+      }
+      const mcpDelMatch = pathname.match(/^\/api\/mcp\/([^/]+)$/);
+      if (mcpDelMatch && method === 'DELETE') {
+        const id = decodeURIComponent(mcpDelMatch[1]);
+        const removed = mcp.remove(id);
+        orchestrator.audit('user', 'mcp.deleted', 'mcp', id, {});
+        return json(res, 200, removed);
+      }
+
+      // Skills (assigned across main agents: codex, claude, agy, gemini, opencode)
       if (method === 'GET' && pathname === '/api/skills') {
         const agentId = url.searchParams.get('agent') || null;
         return json(res, 200, agentId ? registry.skillManager.forAgent(agentId) : registry.skillManager.list());

@@ -5,7 +5,7 @@ import { short } from './utils.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_SKILLS_DIR = path.resolve(__dirname, '../../skills');
-export const MAIN_AGENT_IDS = ['codex', 'claude', 'agy'];
+export const MAIN_AGENT_IDS = ['codex', 'claude', 'agy', 'gemini', 'opencode'];
 
 function slugify(name) {
   return String(name || '')
@@ -105,7 +105,12 @@ export class SkillManager {
 
   forAgent(agentId) {
     const baseId = String(agentId || '').toLowerCase().split('-')[0];
-    return this.list().filter(s => s.enabled && (s.agents.includes(baseId) || s.agents.includes('*') || s.agents.includes('all')));
+    return this.list().filter(s => {
+      if (!s.enabled) return false;
+      if (s.agents.includes(baseId) || s.agents.includes('*') || s.agents.includes('all')) return true;
+      // Universal built-in skills assigned to all 3 original CLIs also apply to newly added main providers (gemini, opencode)
+      return s.agents.includes('codex') && s.agents.includes('claude') && s.agents.includes('agy') && MAIN_AGENT_IDS.includes(baseId);
+    });
   }
 
   save({ id, name, description = '', agents = MAIN_AGENT_IDS, enabled = true, content = '' }) {

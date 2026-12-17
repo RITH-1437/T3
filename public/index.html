@@ -459,6 +459,8 @@
                   <label class="agent-chip"><input type="checkbox" name="skillAgent" value="codex" checked /> <span>Codex</span></label>
                   <label class="agent-chip"><input type="checkbox" name="skillAgent" value="claude" checked /> <span>Claude Code</span></label>
                   <label class="agent-chip"><input type="checkbox" name="skillAgent" value="agy" checked /> <span>Antigravity</span></label>
+                  <label class="agent-chip"><input type="checkbox" name="skillAgent" value="gemini" checked /> <span>Gemini</span></label>
+                  <label class="agent-chip"><input type="checkbox" name="skillAgent" value="opencode" checked /> <span>OpenCode</span></label>
                 </div>
               </div>
               <label class="field"><span>Skill instructions (Markdown)</span><textarea id="skillContent" rows="5" class="input" placeholder="- Step-by-step rules the agent must follow..." required></textarea></label>
@@ -665,6 +667,48 @@
             <div class="divider"></div>
             <div class="panel-title small">Recent Audit Log</div>
             <div id="auditList" class="audit-list"></div>
+          </div>
+        </div>
+
+        <div class="grid-2-1">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">MCP Servers (Model Context Protocol)</div>
+                <div class="panel-sub">Connect local stdio or remote HTTP MCP servers and discover real tools</div>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="refreshMcpBtn">Refresh</button>
+            </div>
+            <div id="mcpList" class="memory-list"><div class="empty">No MCP servers configured yet. Add one on the right.</div></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Add MCP Server</div>
+                <div class="panel-sub">Supports stdio (npx/node/python) and Streamable HTTP</div>
+              </div>
+            </div>
+            <form id="mcpForm" class="form">
+              <label class="field"><span>Server name</span><input id="mcpName" class="input" placeholder="e.g. filesystem, github, postgres" required /></label>
+              <label class="field">
+                <span>Transport</span>
+                <select id="mcpTransport" class="input">
+                  <option value="stdio">stdio (local command)</option>
+                  <option value="http">HTTP (remote / local URL)</option>
+                </select>
+              </label>
+              <div id="mcpStdioFields">
+                <label class="field"><span>Command</span><input id="mcpCommand" class="input" placeholder="e.g. npx" /></label>
+                <label class="field" style="margin-top:10px"><span>Arguments (space separated)</span><input id="mcpArgs" class="input" placeholder="e.g. -y @modelcontextprotocol/server-filesystem D:\projects" /></label>
+              </div>
+              <div id="mcpHttpFields" hidden>
+                <label class="field"><span>MCP Server URL</span><input id="mcpUrl" class="input" placeholder="https://mcp.example.com/mcp" /></label>
+              </div>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save MCP Server</button>
+              </div>
+            </form>
           </div>
         </div>
       </section>

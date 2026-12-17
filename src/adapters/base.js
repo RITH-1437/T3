@@ -190,6 +190,9 @@ export class BaseCLIAdapter {
         if (options.signal) options.signal.removeEventListener('abort', onAbort);
       };
 
+      // Decode as a stream so a multi-byte character split across chunks is not turned into U+FFFD.
+      child.stdout.setEncoding('utf8');
+      child.stderr.setEncoding('utf8');
       child.stdout.on('data', (d) => {
         const text = redactSecrets(d.toString());
         stdout += text;

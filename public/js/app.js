@@ -64,7 +64,7 @@ function setView(view) {
   if (view === 'brain') loadMemories();
   if (view === 'comms') loadMessages();
   if (view === 'tasks') loadTasks();
-  if (view === 'settings') loadSettingsAndAudit();
+  if (view === 'settings') { loadSettingsAndAudit(); loadMcpServers(); }
 }
 
 function badgeForStatus(status) {
@@ -80,11 +80,11 @@ function agentColor(agentOrId) {
   const base = typeof agentOrId === 'string'
     ? agentOrId.split('-')[0]
     : (agentOrId?.parent_id || agentOrId?.id || '').split('-')[0];
-  return { codex: '#10a37f', claude: '#d97757', agy: '#4285f4' }[base] || '#71717a';
+  return { codex: '#10a37f', claude: '#d97757', agy: '#4285f4', gemini: '#1a73e8', opencode: '#16a34a' }[base] || '#71717a';
 }
 
 function agentIcon(agent) {
-  const map = { codex: ['Cx', '#10a37f'], claude: ['Cl', '#d97757'], agy: ['Ag', '#4285f4'] };
+  const map = { codex: ['Cx', '#10a37f'], claude: ['Cl', '#d97757'], agy: ['Ag', '#4285f4'], gemini: ['Gm', '#1a73e8'], opencode: ['Oc', '#16a34a'] };
   const base = agent.parent_id || agent.id;
   const [label, color] = map[base] || [agent.name.slice(0,2), '#71717a'];
   return `<div class="agent-icon" style="background:${color};color:#fff">${esc(label)}</div>`;
@@ -631,10 +631,40 @@ function fillSkillForm(skill) {
   if ($('skillName')) $('skillName').value = skill?.name || '';
   if ($('skillDesc')) $('skillDesc').value = skill?.description || '';
   if ($('skillContent')) $('skillContent').value = skill?.content || '';
-  const selected = new Set(skill?.agents || ['codex', 'claude', 'agy']);
+  const selected = new Set(skill?.agents || ['codex', 'claude', 'agy', 'gemini', 'opencode']);
   document.querySelectorAll('input[name="skillAgent"]').forEach(cb => {
     cb.checked = selected.has(cb.value);
   });
+}
+
+async function loadMcpServers() {
+  const list = await api('/api/mcp');
+  state.mcpServers = Array.isArray(list) ? list : [];
+  renderMcpServers();
+}
+
+function renderMcpServers() {
+  const el = $('mcpList');
+  if (!el) return;
+  const list = state.mcpServers || [];
+  if (!list.length) {
+    el.innerHTML = '<div class="empty">No MCP servers configured yet. Add one on the right.</div>';
+    return;
+  }
+  el.innerHTML = list.map(s => `
+    <div class="memory-item">
+      <div class="memory-top">
+        <div class="memory-title">${esc(s.name)} <span class="memory-tag">${esc(s.transport)}</span></div>
+        ${badgeForStatus(s.status === 'connected' ? 'online' : (s.status === 'error' ? 'error' : 'idle'))}
+      </div>
+      <div class="form-note" style="font-family:var(--mono);font-size:11px;margin-bottom:6px">${esc(s.transport === 'http' ? s.url : `${s.command} ${(s.args || []).join(' ')}`)}</div>
+      ${s.lastError ? `<div class="form-note" style="color:#fda4af;margin-bottom:6px">${esc(short(s.lastError, 180))}</div>` : ''}
+      ${(s.tools || []).length ? `<div class="agent-caps">${s.tools.slice(0, 8).map(t => `<span class="cap" title="${esc(t.description || '')}">${esc(t.name)}</span>`).join('')}${s.tools.length > 8 ? `<span class="cap">+${s.tools.length - 8} tools</span>` : ''}</div>` : ''}
+      <div class="memory-actions">
+        <button type="button" class="btn btn-primary btn-sm" data-action="mcp-connect" data-id="${esc(s.id)}">Connect &amp; List Tools</button>
+        <button type="button" class="btn btn-ghost btn-sm btn-danger" data-action="mcp-delete" data-id="${esc(s.id)}">Delete</button>
+      </div>
+    </div>`).join('');
 }
 
 async function refreshAll() {
@@ -849,6 +879,34 @@ function bindUI() {
     }
   });
 
+  // MCP Server form
+  $('mcpTransport')?.addEventListener('change', (e) => {
+    const isHttp = e.target.value === 'http';
+    if ($('mcpStdioFields')) $('mcpStdioFields').hidden = isHttp;
+    if ($('mcpHttpFields')) $('mcpHttpFields').hidden = !isHttp;
+  });
+  $('mcpForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const transport = $('mcpTransport').value;
+    const payload = {
+      name: $('mcpName').value.trim(),
+      transport,
+      command: transport === 'stdio' ? $('mcpCommand').value.trim() : undefined,
+      args: transport === 'stdio' ? $('mcpArgs').value.trim() : undefined,
+      url: transport === 'http' ? $('mcpUrl').value.trim() : undefined,
+    };
+    try {
+      const saved = await api('/api/mcp', { method: 'POST', body: JSON.stringify(payload) });
+      $('mcpName').value = '';
+      $('mcpCommand').value = '';
+      $('mcpArgs').value = '';
+      $('mcpUrl').value = '';
+      toast(`Saved MCP server "${saved.name}". Click Connect to test.`, 'ok');
+      await loadMcpServers();
+    } catch (err) { showErr(err); }
+  });
+  $('refreshMcpBtn')?.addEventListener('click', () => loadMcpServers().catch(showErr));
+
   // Skill form
   $('skillForm')?.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1056,6 +1114,29 @@ function bindUI() {
         await api(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method:'POST' });
         toast('Task cancelled.', 'warn');
         await refreshAll();
+      } else if (action === 'mcp-connect') {
+        setBtnLoading(btn, true, 'Connecting...');
+        try {
+          const res = await api(`/api/mcp/${encodeURIComponent(id)}/connect`, { method: 'POST', body: '{}' });
+          if (res.ok) {
+            toast(`MCP "${res.server.name}" connected (${res.tools.length} tool(s), ${res.latencyMs}ms).`, 'ok');
+          } else {
+            toast(`MCP "${id}" failed: ${short(res.error || 'connection error', 140)}`, 'err', 7000);
+          }
+          await loadMcpServers();
+        } finally { setBtnLoading(btn, false); }
+      } else if (action === 'mcp-delete') {
+        const ok = await confirmDialog({
+          title: 'Delete MCP Server',
+          message: 'Remove this MCP server configuration from T3?',
+          detail: id,
+          confirmLabel: 'Delete MCP',
+          tone: 'danger',
+        });
+        if (!ok) return;
+        await api(`/api/mcp/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        toast(`Deleted MCP server "${id}".`, 'info');
+        await loadMcpServers();
       } else if (action === 'skill-edit') {
         const sk = state.skills.find(s => s.id === id);
         if (sk) { fillSkillForm(sk); $('skillName')?.focus(); }

@@ -1,4 +1,5 @@
 import { BaseCLIAdapter } from './base.js';
+import { redactSecrets } from '../core/utils.js';
 
 /** Short one-line summary of a tool call, e.g. "Bash: npm test" or "Edit: src/app.js". */
 export function describeToolUse(block) {
@@ -34,10 +35,14 @@ export class ClaudeStreamParser {
     this.buffer = '';
     const fallback = this.texts.join('\n\n').trim() || this.plain.join('\n').trim();
     const output = typeof this.result?.result === 'string' && this.result.result.trim() ? this.result.result.trim() : fallback;
-    return { output, result: this.result, tail };
+    // Deltas can split a secret across events; redact the assembled reply once more.
+    return { output: redactSecrets(output), result: this.result, tail };
   }
 
-  _line(line) {
+  _line(rawLine) {
+    // Redact the whole reassembled line: a secret split across stdout chunks escapes per-chunk redaction.
+    // The replacements add no quotes or backslashes, so JSON lines stay parseable.
+    const line = redactSecrets(rawLine);
     const trimmed = line.trim();
     if (!trimmed) return '';
     let evt;

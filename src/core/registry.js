@@ -1,6 +1,8 @@
 import { CodexAdapter } from '../adapters/codex.js';
 import { ClaudeAdapter } from '../adapters/claude.js';
 import { AgyAdapter } from '../adapters/agy.js';
+import { GeminiAdapter } from '../adapters/gemini.js';
+import { OpenCodeAdapter } from '../adapters/opencode.js';
 import { AGENT_DEFINITIONS } from './config.js';
 import { SkillManager } from './skills.js';
 
@@ -12,6 +14,8 @@ export class AgentRegistry {
       ['codex', new CodexAdapter(AGENT_DEFINITIONS.find(a => a.id === 'codex'))],
       ['claude', new ClaudeAdapter(AGENT_DEFINITIONS.find(a => a.id === 'claude'))],
       ['agy', new AgyAdapter(AGENT_DEFINITIONS.find(a => a.id === 'agy'))],
+      ['gemini', new GeminiAdapter(AGENT_DEFINITIONS.find(a => a.id === 'gemini'))],
+      ['opencode', new OpenCodeAdapter(AGENT_DEFINITIONS.find(a => a.id === 'opencode'))],
     ]);
   }
 

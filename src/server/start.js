@@ -9,6 +9,12 @@ import { isLoopbackHost } from './security.js';
 import path from 'node:path';
 import fs from 'node:fs';
 
+// Load local .env automatically if present (for ANTHROPIC_API_KEY, OPENAI_API_KEY, GEMINI_API_KEY, T3_* settings)
+const envFile = path.resolve(process.cwd(), '.env');
+if (fs.existsSync(envFile) && typeof process.loadEnvFile === 'function') {
+  try { process.loadEnvFile(envFile); } catch {}
+}
+
 const settings = createDefaultSettings(process.env);
 
 // T3 launches agents that edit files and run commands: never expose it to a network unauthenticated.

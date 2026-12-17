@@ -132,7 +132,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     if (id === 't3') return '#6366f1';
     if (id === 'user') return '#0ea5e9';
     const base = String(id || '').split('-')[0];
-    const map = { codex: '#10a37f', claude: '#d97757', agy: '#4285f4' };
+    const map = { codex: '#10a37f', claude: '#d97757', agy: '#4285f4', gemini: '#1a73e8', opencode: '#16a34a' };
     return map[base] || '#71717a';
   }
 
