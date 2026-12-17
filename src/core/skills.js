@@ -150,14 +150,19 @@ export class SkillManager {
     const list = this.forAgent(agentId);
     if (!list.length) return '';
 
+    const STOP = new Set(['the', 'and', 'for', 'with', 'that', 'this', 'from', 'into', 'your', 'have', 'are', 'not', 'all', 'use', 'add', 'fix', 'run']);
     const ctxWords = new Set(
-      String(contextText || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3)
+      String(contextText || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3 && !STOP.has(w))
     );
     const scored = list.map(s => {
-      const hay = `${s.name} ${s.description} ${s.content}`.toLowerCase();
+      const nameLow = s.name.toLowerCase();
+      const descLow = s.description.toLowerCase();
+      const bodyLow = s.content.toLowerCase();
       let score = s.id === 't3-team-protocol' ? 1000 : (s.id === 't3-prompt-token-saver' ? 500 : 0);
       for (const w of ctxWords) {
-        if (hay.includes(w)) score += 10;
+        if (nameLow.includes(w)) score += 30;
+        if (descLow.includes(w)) score += 15;
+        if (bodyLow.includes(w)) score += 5;
       }
       return { s, score };
     });
