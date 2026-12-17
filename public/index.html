@@ -685,6 +685,23 @@
 
   <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>
 
+  <div class="confirm-overlay" id="confirmDialog" role="dialog" aria-modal="true" aria-labelledby="confirmTitle" hidden>
+    <div class="confirm-card" id="confirmCard">
+      <div class="confirm-head">
+        <div class="confirm-icon" id="confirmIcon" aria-hidden="true">!</div>
+        <div class="confirm-head-text">
+          <div class="confirm-title" id="confirmTitle">Confirm Action</div>
+          <div class="confirm-msg" id="confirmMsg"></div>
+        </div>
+      </div>
+      <div class="confirm-detail" id="confirmDetail" hidden></div>
+      <div class="confirm-actions">
+        <button type="button" class="btn btn-ghost btn-sm" id="confirmCancelBtn">Cancel</button>
+        <button type="button" class="btn btn-primary btn-sm" id="confirmOkBtn">Confirm</button>
+      </div>
+    </div>
+  </div>
+
   <div class="modal" id="modal" aria-hidden="true">
     <div class="modal-card">
       <div class="modal-head">

@@ -46,7 +46,7 @@ const KIND_LABELS = {
 // Messages that should light up the chat button's unread badge while the chat is closed.
 const NOTIFY_KINDS = new Set(['output', 'answer', 'question', 'finding', 'review', 'conflict', 'decision', 'summary', 'delegation']);
 
-export function createCollabController({ api, getState, onGlobalRefresh, onIndicators, onError, onToast }) {
+export function createCollabController({ api, getState, onGlobalRefresh, onIndicators, onError, onToast, onConfirm }) {
   const reportErr = (err) => {
     console.error('[collab]', err);
     if (onError) onError(err);
@@ -54,6 +54,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
   const notify = (msg, kind = 'info') => {
     if (onToast) onToast(msg, kind);
   };
+  const askConfirm = (opts) => (onConfirm ? onConfirm(opts) : Promise.resolve(true));
   const collab = {
     open: false, // is the floating chat panel visible
     unreadWhileClosed: 0,
@@ -884,6 +885,14 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
 
     $('collabStopBtn')?.addEventListener('click', async () => {
       if (!collab.activeSessionId) return;
+      const ok = await askConfirm({
+        title: 'Stop Active Session',
+        message: 'Terminate all running agents in this live session immediately?',
+        detail: short(collab.activeSession?.objective || collab.activeSessionId, 180),
+        confirmLabel: 'Stop Session',
+        tone: 'danger',
+      });
+      if (!ok) return;
       try {
         await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/stop`, { method: 'POST', body: JSON.stringify({ reason: 'Stopped by user from Live Workspace' }) });
         notify('Stop requested for active session.', 'warn');
@@ -892,6 +901,14 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
 
     $('collabApproveBtn')?.addEventListener('click', async () => {
       if (!collab.activeSessionId) return;
+      const ok = await askConfirm({
+        title: 'Approve & Launch Team',
+        message: 'Approve this plan and let the assigned agents execute in the workspace?',
+        detail: short(collab.activeSession?.objective || collab.activeSessionId, 200),
+        confirmLabel: 'Approve & Run',
+        tone: 'approve',
+      });
+      if (!ok) return;
       try {
         await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/approve`, { method: 'POST', body: '{}' });
         notify('Session approved and running.', 'ok');

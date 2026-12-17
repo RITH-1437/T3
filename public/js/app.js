@@ -95,6 +95,65 @@ function toast(message, kind = 'info', ttlMs = 4200) {
   if (ttlMs > 0) setTimeout(close, ttlMs);
 }
 
+/** Clean, accessible confirmation / approval pop-up (replaces native browser confirm()). */
+function confirmDialog({
+  title = 'Confirm Action',
+  message = 'Are you sure you want to continue?',
+  detail = '',
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
+  tone = 'approve', // 'approve' | 'danger' | 'warn'
+} = {}) {
+  const overlay = $('confirmDialog');
+  const card = $('confirmCard');
+  const iconEl = $('confirmIcon');
+  const titleEl = $('confirmTitle');
+  const msgEl = $('confirmMsg');
+  const detailEl = $('confirmDetail');
+  const okBtn = $('confirmOkBtn');
+  const cancelBtn = $('confirmCancelBtn');
+  if (!overlay || !card || !okBtn || !cancelBtn) return Promise.resolve(true);
+
+  card.className = `confirm-card tone-${tone}`;
+  iconEl.innerHTML = tone === 'danger' ? '&#x2715;' : (tone === 'approve' ? '&#x2713;' : '!');
+  titleEl.textContent = title;
+  msgEl.textContent = message;
+  if (detail) {
+    detailEl.textContent = detail;
+    detailEl.hidden = false;
+  } else {
+    detailEl.textContent = '';
+    detailEl.hidden = true;
+  }
+  okBtn.textContent = confirmLabel;
+  cancelBtn.textContent = cancelLabel;
+  okBtn.className = `btn btn-sm ${tone === 'danger' ? 'btn-danger-solid' : (tone === 'approve' ? 'btn-ok-solid' : 'btn-primary')}`;
+
+  overlay.hidden = false;
+  setTimeout(() => (tone === 'danger' ? cancelBtn : okBtn).focus(), 0);
+
+  return new Promise((resolve) => {
+    const finish = (val) => {
+      overlay.hidden = true;
+      okBtn.removeEventListener('click', onOk);
+      cancelBtn.removeEventListener('click', onCancel);
+      overlay.removeEventListener('click', onBackdrop);
+      document.removeEventListener('keydown', onKey);
+      resolve(val);
+    };
+    const onOk = () => finish(true);
+    const onCancel = () => finish(false);
+    const onBackdrop = (e) => { if (e.target === overlay) finish(false); };
+    const onKey = (e) => {
+      if (e.key === 'Escape') { e.preventDefault(); finish(false); }
+    };
+    okBtn.addEventListener('click', onOk);
+    cancelBtn.addEventListener('click', onCancel);
+    overlay.addEventListener('click', onBackdrop);
+    document.addEventListener('keydown', onKey);
+  });
+}
+
 function setBtnLoading(btn, loading, label) {
   if (!btn) return;
   if (loading) {
@@ -604,6 +663,7 @@ const collabCtrl = createCollabController({
   onIndicators: renderChatIndicators,
   onError: showErr,
   onToast: toast,
+  onConfirm: confirmDialog,
 });
 
 function openChat({ newMission = false } = {}) {
@@ -856,9 +916,16 @@ function bindUI() {
         toast(`Spawned shadow clone ${c.name}.`, 'ok');
         await loadAgents(); await loadStats();
       } else if (action === 'remove-clone') {
-        if (!confirm(`Remove clone ${id}?`)) return;
+        const ok = await confirmDialog({
+          title: 'Delete Shadow Clone',
+          message: 'This will permanently remove this shadow clone worker from your fleet.',
+          detail: id,
+          confirmLabel: 'Delete Clone',
+          tone: 'danger',
+        });
+        if (!ok) return;
         await api(`/api/clones/${encodeURIComponent(id)}`, { method:'DELETE' });
-        toast(`Removed shadow clone ${id}.`, 'info');
+        toast(`Deleted shadow clone ${id}.`, 'info');
         await loadAgents(); await loadStats();
       } else if (action === 'details') {
         const agent = state.agents.find(a => a.id === id) || await api(`/api/agents/${encodeURIComponent(id)}`);
@@ -885,20 +952,47 @@ function bindUI() {
         showModal(`Task ${task.id}`, `<div style="margin-bottom:12px">${badgeForStatus(task.status)}</div><pre class="pre">${esc(JSON.stringify(task, null, 2))}</pre>`);
         renderLatestTask();
       } else if (action === 'task-approve') {
+        const taskObj = state.tasks.find(t => t.id === id);
+        const ok = await confirmDialog({
+          title: 'Approve & Execute Mission',
+          message: 'Allow T3 and the assigned agents to run this mission in the active workspace?',
+          detail: taskObj ? short(taskObj.objective, 240) : id,
+          confirmLabel: 'Approve & Run',
+          tone: 'approve',
+        });
+        if (!ok) return;
         await api(`/api/tasks/${encodeURIComponent(id)}/approve`, { method:'POST' });
+        toast('Mission approved and running.', 'ok');
         await refreshAll();
       } else if (action === 'task-retry') {
         const t = await api(`/api/tasks/${encodeURIComponent(id)}/retry`, { method:'POST', body: '{}' });
         state.latestTaskId = t.id;
         await refreshAll();
       } else if (action === 'task-cancel') {
+        const ok = await confirmDialog({
+          title: 'Cancel Running Task',
+          message: 'Stop any active agent processes for this task immediately?',
+          detail: id,
+          confirmLabel: 'Stop & Cancel',
+          tone: 'warn',
+        });
+        if (!ok) return;
         await api(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method:'POST' });
+        toast('Task cancelled.', 'warn');
         await refreshAll();
       } else if (action === 'skill-edit') {
         const sk = state.skills.find(s => s.id === id);
         if (sk) { fillSkillForm(sk); $('skillName')?.focus(); }
       } else if (action === 'skill-delete') {
-        if (!confirm(`Delete skill "${id}"?`)) return;
+        const sk = state.skills.find(s => s.id === id);
+        const ok = await confirmDialog({
+          title: 'Delete Agent Skill',
+          message: 'This removes the SKILL.md file from all assigned agents.',
+          detail: sk ? `${sk.name} (${(sk.agents || []).join(', ')})` : id,
+          confirmLabel: 'Delete Skill',
+          tone: 'danger',
+        });
+        if (!ok) return;
         await api(`/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' });
         toast(`Deleted skill "${id}".`, 'info');
         await Promise.all([loadSkills(), loadAgents()]);
@@ -908,8 +1002,17 @@ function bindUI() {
         setView('brain');
         $('memoryTitle').focus();
       } else if (action === 'mem-delete') {
-        if (!confirm('Delete this memory?')) return;
+        const mem = state.memories.find(m => m.id === id);
+        const ok = await confirmDialog({
+          title: 'Delete Shared Memory',
+          message: 'Permanently remove this entry from the Shared Second Brain?',
+          detail: mem ? `${mem.title} [${mem.category}]` : id,
+          confirmLabel: 'Delete Memory',
+          tone: 'danger',
+        });
+        if (!ok) return;
         await api(`/api/memories/${encodeURIComponent(id)}`, { method:'DELETE' });
+        toast('Memory deleted from Shared Brain.', 'info');
         await loadMemories(); await loadStats();
       }
     } catch (err) { showErr(err); }
