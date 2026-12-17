@@ -84,9 +84,10 @@ export function resolveTargetMention(text, agents = []) {
   if (token === 't3' || token === 'ceo' || token === 'team' || token === 'all') {
     return { targetId: token === 'team' || token === 'all' ? 'team' : 't3', body: body || text };
   }
-  const exact = agents.find(a => a.id.toLowerCase() === token || a.name.toLowerCase().replace(/\s+/g, '') === token);
+  const normalized = token === 'gemini' ? 'agy' : token;
+  const exact = agents.find(a => a.id.toLowerCase() === normalized || a.name.toLowerCase().replace(/\s+/g, '') === normalized);
   if (exact) return { targetId: exact.id, body: body || text };
-  const partial = agents.find(a => a.id.toLowerCase().startsWith(token) || a.name.toLowerCase().startsWith(token));
+  const partial = agents.find(a => a.id.toLowerCase().startsWith(normalized) || a.name.toLowerCase().startsWith(normalized));
   if (partial) return { targetId: partial.id, body: body || text };
   return { targetId: null, body: String(text || '').trim() };
 }

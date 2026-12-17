@@ -5,7 +5,7 @@ import { short } from './utils.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_SKILLS_DIR = path.resolve(__dirname, '../../skills');
-export const MAIN_AGENT_IDS = ['codex', 'claude', 'agy', 'gemini', 'opencode', 'clixad'];
+export const MAIN_AGENT_IDS = ['codex', 'claude', 'agy', 'opencode', 'clixad'];
 
 function slugify(name) {
   return String(name || '')

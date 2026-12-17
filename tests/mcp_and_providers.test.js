@@ -6,11 +6,12 @@ import path from 'node:path';
 import { openDb } from '../src/db/db.js';
 import { Store } from '../src/db/store.js';
 import { OpenCodeAdapter } from '../src/adapters/opencode.js';
-import { GeminiAdapter } from '../src/adapters/gemini.js';
 import { ClixadAdapter } from '../src/adapters/clixad.js';
+import { AgyAdapter } from '../src/adapters/agy.js';
+import { resolveTargetMention } from '../src/core/agent_communicator.js';
 import { MCPManager } from '../src/core/mcp.js';
 
-test('OpenCodeAdapter and GeminiAdapter build clean non-interactive args over stdin', () => {
+test('OpenCode, Clixad, and unified Antigravity/Gemini adapters build clean args and @gemini aliases to agy', () => {
   const oc = new OpenCodeAdapter({ id: 'opencode', cliCommand: 'opencode' });
   const ocW = oc.buildRunArgs('fix bug', { permission: 'write', model: 'anthropic/claude-sonnet' });
   assert.equal(ocW.stdin, 'fix bug');
@@ -18,12 +19,11 @@ test('OpenCodeAdapter and GeminiAdapter build clean non-interactive args over st
   assert.ok(ocW.args.includes('--auto'));
   assert.ok(ocW.args.includes('--model'));
 
-  const gm = new GeminiAdapter({ id: 'gemini', cliCommand: 'gemini' });
-  const gmR = gm.buildRunArgs('explain code', { permission: 'read' });
-  assert.equal(gmR.stdin, 'explain code');
-  assert.ok(!gmR.args.includes('--yolo'));
-  const gmW = gm.buildRunArgs('edit file', { permission: 'write' });
-  assert.ok(gmW.args.includes('--yolo'));
+  const agy = new AgyAdapter({ id: 'agy', cliCommand: 'agy' });
+  assert.ok(agy.buildRunArgs('hi', { permission: 'read' }).args.includes('plan'));
+  const m = resolveTargetMention('@gemini check this', [{ id: 'agy', name: 'Antigravity (Gemini)' }]);
+  assert.equal(m.targetId, 'agy');
+  assert.equal(m.body, 'check this');
 
   const cd = new ClixadAdapter({ id: 'clixad', cliCommand: 'clixad' });
   assert.deepEqual(cd.buildRunArgs('audit repo').args, ['-p', 'audit repo']);

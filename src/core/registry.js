@@ -1,7 +1,6 @@
 import { CodexAdapter } from '../adapters/codex.js';
 import { ClaudeAdapter } from '../adapters/claude.js';
 import { AgyAdapter } from '../adapters/agy.js';
-import { GeminiAdapter } from '../adapters/gemini.js';
 import { OpenCodeAdapter } from '../adapters/opencode.js';
 import { ClixadAdapter } from '../adapters/clixad.js';
 import { AGENT_DEFINITIONS } from './config.js';
@@ -15,7 +14,6 @@ export class AgentRegistry {
       ['codex', new CodexAdapter(AGENT_DEFINITIONS.find(a => a.id === 'codex'))],
       ['claude', new ClaudeAdapter(AGENT_DEFINITIONS.find(a => a.id === 'claude'))],
       ['agy', new AgyAdapter(AGENT_DEFINITIONS.find(a => a.id === 'agy'))],
-      ['gemini', new GeminiAdapter(AGENT_DEFINITIONS.find(a => a.id === 'gemini'))],
       ['opencode', new OpenCodeAdapter(AGENT_DEFINITIONS.find(a => a.id === 'opencode'))],
       ['clixad', new ClixadAdapter(AGENT_DEFINITIONS.find(a => a.id === 'clixad'))],
     ]);
@@ -33,6 +31,8 @@ export class AgentRegistry {
   }
 
   ensureOriginalAgents() {
+    // Gemini and Antigravity are unified under `agy`; remove any legacy standalone `gemini` row.
+    try { this.store.deleteAgent('gemini'); } catch {}
     for (const def of AGENT_DEFINITIONS) {
       const existing = this.store.getAgent(def.id);
       const adapter = this.adapters.get(def.id);

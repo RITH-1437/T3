@@ -38,7 +38,8 @@ export function parseControlCommand(rawText) {
 
 function resolveAgentId(token, agents) {
   if (!token) return null;
-  const clean = String(token).replace(/^@/, '').toLowerCase();
+  let clean = String(token).replace(/^@/, '').toLowerCase();
+  if (clean === 'gemini') clean = 'agy';
   const exact = agents.find(a => a.id.toLowerCase() === clean || a.name.toLowerCase().replace(/\s+/g, '') === clean);
   if (exact) return exact.id;
   const prefix = agents.find(a => a.id.toLowerCase().startsWith(clean) || a.name.toLowerCase().startsWith(clean));
