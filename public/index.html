@@ -177,6 +177,11 @@
             </div>
           </div>
           <div class="collab-controls">
+            <div class="token-meter" id="collabTokenMeter" title="Session context tokens (auto-archives &amp; clears at limit)">
+              <div class="token-meter-label"><span id="collabTokenText">0 / 100k tok</span></div>
+              <div class="token-meter-bar"><div class="token-meter-fill" id="collabTokenFill"></div></div>
+            </div>
+            <button type="button" class="btn btn-ghost btn-sm" id="collabCompactBtn" disabled title="Archive context to Archive Port and clear live chat">Archive &amp; Clear</button>
             <button type="button" class="btn btn-primary btn-sm" id="collabApproveBtn" hidden>Approve &amp; Run</button>
             <button type="button" class="btn btn-ghost btn-sm" id="collabPauseBtn" hidden>Pause</button>
             <button type="button" class="btn btn-primary btn-sm" id="collabResumeBtn" hidden>Resume</button>
@@ -588,7 +593,10 @@
                 <label class="field"><span>Max clones / agent</span><input id="settingMaxClones" type="number" min="0" max="20" class="input" /></label>
                 <label class="field"><span>Max parallel tasks</span><input id="settingMaxParallel" type="number" min="1" max="16" class="input" /></label>
               </div>
-              <label class="field"><span>Task timeout (ms)</span><input id="settingTimeout" type="number" min="10000" step="1000" class="input" /></label>
+              <div class="form-row">
+                <label class="field"><span>Task timeout (ms)</span><input id="settingTimeout" type="number" min="10000" step="1000" class="input" /></label>
+                <label class="field"><span>Context auto-rollover (tokens)</span><input id="settingContextLimit" type="number" min="1000" max="2000000" step="1000" class="input" /></label>
+              </div>
               <label class="field field-inline"><input type="checkbox" id="settingApproval" /> <span>Require approval for dangerous objectives/commands</span></label>
               <label class="field field-inline"><input type="checkbox" id="settingWriteAccess" /> <span>Allow implementation steps to edit workspace files</span></label>
               <div class="form-actions">

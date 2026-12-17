@@ -394,6 +394,10 @@ export class Store {
     args.push(limit);
     return this.db.prepare(sql).all(...args).reverse().map(r => ({ ...r, metadata: p(r.metadata_json, {}), metadata_json: undefined }));
   }
+  clearCollabMessages(session_id) {
+    const info = this.db.prepare('DELETE FROM collab_messages WHERE session_id=?').run(session_id);
+    return info.changes || 0;
+  }
 
   // Run Logs (terminal output chunks)
   appendRunLog(data) {

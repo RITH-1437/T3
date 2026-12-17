@@ -208,12 +208,30 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     const stopBtn = $('collabStopBtn');
     const approveBtn = $('collabApproveBtn');
     const redirectBtn = $('collabRedirectToggleBtn');
+    const compactBtn = $('collabCompactBtn');
 
     if (pauseBtn) pauseBtn.hidden = !(isRunning && !isPaused);
     if (resumeBtn) resumeBtn.hidden = !isPaused;
     if (approveBtn) approveBtn.hidden = !isAwaiting;
     if (stopBtn) stopBtn.disabled = !(isRunning || isPaused || isAwaiting);
     if (redirectBtn) redirectBtn.disabled = !s;
+    if (compactBtn) compactBtn.disabled = !s || !(s.messages?.length);
+
+    // Live Context Token Meter (auto-rollover at 100k tokens)
+    const meter = $('collabTokenMeter');
+    const tokText = $('collabTokenText');
+    const tokFill = $('collabTokenFill');
+    const limit = Number(s?.contextUsage?.limit || getState().settings?.contextTokenLimit || 100000);
+    const msgs = s?.messages || [];
+    const tokens = s?.contextUsage?.tokens ?? msgs.reduce((acc, m) => acc + Math.ceil(String(m.content || '').length / 4) + 12, 0);
+    const tokPct = Math.min(100, Math.round((tokens / Math.max(1, limit)) * 100));
+    const fmtK = (n) => n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
+    if (tokText) tokText.textContent = `${fmtK(tokens)} / ${fmtK(limit)} tok`;
+    if (tokFill) tokFill.style.width = `${s ? tokPct : 0}%`;
+    if (meter) {
+      meter.classList.toggle('is-warn', tokPct >= 80 && tokPct < 95);
+      meter.classList.toggle('is-crit', tokPct >= 95);
+    }
 
     // Update redirect target selector
     const redirTarget = $('collabRedirectTarget');
@@ -717,6 +735,8 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         if (!collab.activeSession.messages) collab.activeSession.messages = [];
         if (!collab.activeSession.messages.some(m => m.id === payload.id)) {
           collab.activeSession.messages.push(payload);
+          if (collab.activeSession.contextUsage) collab.activeSession.contextUsage.tokens = undefined;
+          scheduleRender(renderHeaderControls);
           if (!collab.open && payload.from_agent_id !== 'user' && NOTIFY_KINDS.has(payload.kind)) {
             collab.unreadWhileClosed++;
             emitIndicators();
@@ -754,6 +774,15 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         collab.activeSession.changes.unshift(payload);
         if (collab.rightTab === 'preview') scheduleRender(renderPreview);
       }
+      return;
+    }
+
+    if (event === 'context:compacted' && payload) {
+      if (collab.activeSessionId === payload.sessionId) {
+        loadActiveSession(payload.sessionId);
+      }
+      notify(`Context archived (${(payload.clearedTokens || 0).toLocaleString()} tok → Archive Port) & cleared with Continuity Brief.`, 'ok');
+      onGlobalRefresh?.({ event: 'memory:created' });
       return;
     }
 
@@ -895,6 +924,22 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         $('collabRedirectInput').value = '';
         $('collabRedirectBar').hidden = true;
         notify('Redirect instruction applied.', 'ok');
+      } catch (err) { reportErr(err); }
+    });
+
+    $('collabCompactBtn')?.addEventListener('click', async () => {
+      if (!collab.activeSessionId) return;
+      try {
+        const res = await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/compact`, {
+          method: 'POST',
+          body: JSON.stringify({ force: true, reason: 'manual_compact' }),
+        });
+        if (res.compacted) {
+          await loadActiveSession(collab.activeSessionId);
+          notify(`Archived ${res.clearedMessages} msg(s) (${res.clearedTokens.toLocaleString()} tok) to Archive Port & refreshed context.`, 'ok');
+        } else {
+          notify('No context messages to compact.', 'info');
+        }
       } catch (err) { reportErr(err); }
     });
 

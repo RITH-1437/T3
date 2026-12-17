@@ -1353,3 +1353,22 @@ textarea { resize: vertical; min-height: 84px; line-height: 1.5; }
 .legend-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
 .legend-dot.legend-ring { background: #18181b; border: 2px solid #818cf8; width: 10px; height: 10px; }
 .legend-hint { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--muted-2); }
+
+/* Context Token Meter */
+.token-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 112px;
+  padding: 4px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+.token-meter-label { font-family: var(--mono); font-size: 10px; color: var(--muted); text-align: right; white-space: nowrap; }
+.token-meter-bar { height: 3px; border-radius: 999px; background: var(--surface-3); overflow: hidden; }
+.token-meter-fill { height: 100%; width: 0%; background: var(--accent); transition: width 0.25s ease, background 0.25s ease; }
+.token-meter.is-warn .token-meter-fill { background: var(--warn); }
+.token-meter.is-warn .token-meter-label { color: #fbbf24; }
+.token-meter.is-crit .token-meter-fill { background: var(--danger); }
+.token-meter.is-crit .token-meter-label { color: #fda4af; }

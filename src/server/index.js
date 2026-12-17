@@ -75,6 +75,7 @@ function sanitizeSettingsPatch(body) {
   if (body.maxClonesPerAgent !== undefined) out.maxClonesPerAgent = clampInt(body.maxClonesPerAgent, 0, 20, 'maxClonesPerAgent');
   if (body.maxParallelTasks !== undefined) out.maxParallelTasks = clampInt(body.maxParallelTasks, 1, 16, 'maxParallelTasks');
   if (body.taskTimeoutMs !== undefined) out.taskTimeoutMs = clampInt(body.taskTimeoutMs, 10_000, 7_200_000, 'taskTimeoutMs');
+  if (body.contextTokenLimit !== undefined) out.contextTokenLimit = clampInt(body.contextTokenLimit, 1_000, 2_000_000, 'contextTokenLimit');
   if (body.logLevel !== undefined) {
     const lvl = String(body.logLevel);
     if (!['debug', 'info', 'warn', 'error'].includes(lvl)) throw new HttpError(400, 'logLevel must be debug|info|warn|error');
@@ -346,6 +347,22 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         const sessionId = decodeURIComponent(sessChangesMatch[1]);
         return json(res, 200, store.listWorkspaceChanges({ session_id: sessionId, limit: 300 }));
       }
+      const sessCompactMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/compact$/);
+      if (sessCompactMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(sessCompactMatch[1]);
+        const body = await readBody(req);
+        const result = await orchestrator.compactSessionContext(sessionId, {
+          reason: body.reason || 'manual_compact',
+          force: body.force !== false,
+        });
+        return json(res, 200, result);
+      }
+      const sessArchivesMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/archives$/);
+      if (sessArchivesMatch && method === 'GET') {
+        const sessionId = decodeURIComponent(sessArchivesMatch[1]);
+        const list = await orchestrator.listSessionArchives(sessionId);
+        return json(res, 200, list);
+      }
       const sessMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/);
       if (sessMatch && method === 'GET') {
         const sessionId = decodeURIComponent(sessMatch[1]);
@@ -357,7 +374,8 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         const logs = store.listRunLogs({ session_id: sessionId, limit: 1200 });
         const changes = store.listWorkspaceChanges({ session_id: sessionId, limit: 300 });
         const memories = (session.memory_ids || []).map(id => store.getMemory(id)).filter(Boolean);
-        return json(res, 200, { ...session, task, runs, messages, logs, changes, memories });
+        const contextUsage = orchestrator.getSessionContextUsage(sessionId);
+        return json(res, 200, { ...session, task, runs, messages, logs, changes, memories, contextUsage });
       }
 
       // Safe workspace file preview endpoint

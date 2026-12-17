@@ -78,6 +78,7 @@ export function buildCollaborationPrompt({
   stepPrompt,
   teamRoster = [],
   sharedMemories = [],
+  archivedContext = [],
   recentMessages = [],
   dependencyOutputs = [],
   humanRedirects = [],
@@ -100,6 +101,15 @@ export function buildCollaborationPrompt({
     parts.push('Shared Second Brain (relevant prior knowledge):');
     for (const m of sharedMemories.slice(0, 6)) {
       parts.push(`- [${m.category}] ${m.title}: ${short(m.content, 360)}`);
+    }
+  }
+
+  if (archivedContext.length) {
+    parts.push('');
+    parts.push('Prior Archived Context (imported to Archive Port after 100k-token rollover — remember what the user wanted previously):');
+    for (const arch of archivedContext.slice(-3)) {
+      parts.push(`--- Archive ${arch.id} (${arch.token_count || 0} tokens cleared) ---`);
+      parts.push(short(arch.continuity_summary || '', 2400));
     }
   }
 
