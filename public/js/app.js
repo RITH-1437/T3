@@ -68,17 +68,61 @@ function agentIcon(agent) {
   return `<div class="agent-icon" style="background:${color}">${esc(label)}</div>`;
 }
 
+function toast(message, kind = 'info', ttlMs = 4200) {
+  const stack = $('toastStack');
+  if (!stack) return;
+  const el = document.createElement('div');
+  el.className = `toast toast-${kind}`;
+  el.innerHTML = `<span class="toast-dot"></span><div class="toast-body">${esc(message)}</div><button type="button" class="toast-close" aria-label="Dismiss">&#x2715;</button>`;
+  const close = () => { if (el.parentNode) el.remove(); };
+  el.querySelector('.toast-close').addEventListener('click', close);
+  stack.appendChild(el);
+  if (ttlMs > 0) setTimeout(close, ttlMs);
+}
+
+function setBtnLoading(btn, loading, label) {
+  if (!btn) return;
+  if (loading) {
+    if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.classList.add('btn-loading');
+    btn.innerHTML = `<span class="spin"></span>${esc(label || 'Working...')}`;
+  } else {
+    btn.disabled = false;
+    btn.classList.remove('btn-loading');
+    if (btn.dataset.origHtml) btn.innerHTML = btn.dataset.origHtml;
+  }
+}
+
+function authBadge(authStatus) {
+  const s = String(authStatus || 'unknown').toLowerCase();
+  if (s === 'authenticated') return `<span class="auth-pill ok">&#9679; authenticated</span>`;
+  if (['unauthenticated', 'missing', 'error'].includes(s)) return `<span class="auth-pill bad">&#9679; ${esc(s)}</span>`;
+  return `<span class="auth-pill muted">&#9675; ${esc(s)}</span>`;
+}
+
 function agentCard(agent, { showControls = false } = {}) {
   const isClone = agent.type === 'clone';
   const version = agent.config?.version || '-';
-  const path = agent.config?.detectedPath || 'not found';
-  const actions = showControls ? `
+  const detectedPath = agent.config?.detectedPath || 'not found';
+  const lastTest = agent.config?.lastTest || null;
+  const pingRow = lastTest
+    ? `<div class="agent-ping-row ${lastTest.ok ? 'agent-ping-ok' : 'agent-ping-err'}">
+         <span>${lastTest.ok ? '&#10003; Live ping OK' : '&#10007; Ping failed'}</span>
+         <span>${(lastTest.latencyMs / 1000).toFixed(1)}s</span>
+       </div>`
+    : '';
+  const actions = `
     <div class="agent-actions">
-      ${!isClone ? `<button class="btn btn-ghost btn-sm" data-action="clone" data-id="${esc(agent.id)}">Spawn Clone</button>` : `<button class="btn btn-ghost btn-sm btn-danger" data-action="remove-clone" data-id="${esc(agent.id)}">Remove Clone</button>`}
-      <button class="btn btn-ghost btn-sm" data-action="details" data-id="${esc(agent.id)}">Details</button>
-    </div>` : '';
+      <button class="btn btn-ghost btn-sm" data-action="test-agent" data-id="${esc(agent.id)}" ${agent.status === 'offline' ? 'disabled' : ''}>Test CLI</button>
+      ${showControls ? (!isClone
+        ? `<button class="btn btn-ghost btn-sm" data-action="clone" data-id="${esc(agent.id)}">Spawn Clone</button>`
+        : `<button class="btn btn-ghost btn-sm btn-danger" data-action="remove-clone" data-id="${esc(agent.id)}">Remove Clone</button>`) : ''}
+      <button class="btn btn-ghost btn-sm" data-action="details" data-id="${esc(agent.id)}">Configure</button>
+    </div>`;
+  const stateCls = agent.status === 'busy' ? ' is-busy' : (agent.status === 'offline' ? ' is-offline' : '');
   return `
-  <div class="agent-card">
+  <div class="agent-card${stateCls}">
     <div class="agent-card-head">
       <div class="agent-id">
         ${agentIcon(agent)}
@@ -90,13 +134,14 @@ function agentCard(agent, { showControls = false } = {}) {
       ${badgeForStatus(agent.status)}
     </div>
     <div class="agent-meta">
-      <div class="meta-item"><div class="meta-k">Type</div><div class="meta-v">${esc(agent.type)}${isClone ? ` (parent: ${esc(agent.parent_id)})` : ''}</div></div>
-      <div class="meta-item"><div class="meta-k">CLI</div><div class="meta-v">${esc(agent.cli_command)}</div></div>
+      <div class="meta-item"><div class="meta-k">CLI / Model</div><div class="meta-v">${esc(agent.cli_command)}${agent.model ? ` · ${esc(agent.model)}` : ''}</div></div>
+      <div class="meta-item"><div class="meta-k">Auth</div><div class="meta-v">${authBadge(agent.auth_status)}</div></div>
       <div class="meta-item"><div class="meta-k">Version</div><div class="meta-v">${esc(version)}</div></div>
-      <div class="meta-item"><div class="meta-k">Auth</div><div class="meta-v">${esc(agent.auth_status || 'unknown')}</div></div>
+      <div class="meta-item"><div class="meta-k">Type</div><div class="meta-v">${esc(agent.type)}${isClone ? ` (${esc(agent.parent_id)})` : ''}</div></div>
     </div>
     <div class="agent-caps">${(agent.capabilities||[]).map(c => `<span class="cap">${esc(c)}</span>`).join('')}</div>
-    <div class="meta-item" style="margin-top:12px"><div class="meta-k">Detected Path</div><div class="meta-v">${esc(path)}</div></div>
+    ${pingRow}
+    <div class="meta-item" style="margin-top:10px"><div class="meta-k">Detected Path</div><div class="meta-v">${esc(detectedPath)}</div></div>
     ${actions}
   </div>`;
 }
@@ -565,8 +610,18 @@ function bindUI() {
   $('refreshBtn').addEventListener('click', () => refreshAll().catch(showErr));
   $('newObjectiveBtn').addEventListener('click', () => openChat({ newMission: true }));
   bindChatDock();
-  $('refreshAgentsBtn')?.addEventListener('click', async () => { try { await api('/api/agents/refresh', { method:'POST' }); await loadAgents(); await loadStats(); } catch(e){ showErr(e); } });
-  $('refreshAgentsBtn2')?.addEventListener('click', async () => { try { await api('/api/agents/refresh', { method:'POST' }); await loadAgents(); await loadStats(); } catch(e){ showErr(e); } });
+  $('refreshAgentsBtn')?.addEventListener('click', (e) => refreshAgentsWithSpinner(e.currentTarget));
+  $('refreshAgentsBtn2')?.addEventListener('click', (e) => refreshAgentsWithSpinner(e.currentTarget));
+  $('refreshAgentsDashBtn')?.addEventListener('click', (e) => refreshAgentsWithSpinner(e.currentTarget));
+  $('testAllAgentsBtn')?.addEventListener('click', (e) => testAllAgents(e.currentTarget));
+  $('testAllAgentsDashBtn')?.addEventListener('click', (e) => testAllAgents(e.currentTarget));
+  $('topbarWorkspacePath')?.addEventListener('click', () => setView('ceo'));
+  $('objectiveText')?.addEventListener('keydown', (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      $('objectiveForm')?.requestSubmit();
+    }
+  });
   $('modalClose').addEventListener('click', hideModal);
   $('modal').addEventListener('click', (e) => { if (e.target === $('modal')) hideModal(); });
 
@@ -670,7 +725,7 @@ function bindUI() {
       const text = await file.text();
       const data = JSON.parse(text);
       const result = await api('/api/memories/import', { method:'POST', body: JSON.stringify(data) });
-      alert(`Import complete. Imported: ${result.imported}, Deduped: ${result.deduped}, Errors: ${(result.errors||[]).length}`);
+      toast(`Import complete: ${result.imported} imported, ${result.deduped} deduped, ${(result.errors||[]).length} errors.`, 'ok');
       await loadMemories(); await loadStats();
     } catch (err) { showErr(err); }
     e.target.value = '';
@@ -693,6 +748,7 @@ function bindUI() {
         agentWriteAccess: $('settingWriteAccess') ? $('settingWriteAccess').checked : undefined,
       })});
       $('settingsStatus').textContent = 'Saved.';
+      toast('Runtime settings saved.', 'ok');
       await loadSettingsAndAudit(); await loadStats();
     } catch (err) { $('settingsStatus').textContent = `Error: ${err.message}`; }
   });
@@ -704,16 +760,36 @@ function bindUI() {
     const action = btn.dataset.action;
     const id = btn.dataset.id;
     try {
-      if (action === 'clone') {
-        await api('/api/clones', { method:'POST', body: JSON.stringify({ parentId: id }) });
+      if (action === 'test-agent') {
+        await testSingleAgent(id, btn);
+      } else if (action === 'clone') {
+        const c = await api('/api/clones', { method:'POST', body: JSON.stringify({ parentId: id }) });
+        toast(`Spawned shadow clone ${c.name}.`, 'ok');
         await loadAgents(); await loadStats();
       } else if (action === 'remove-clone') {
         if (!confirm(`Remove clone ${id}?`)) return;
         await api(`/api/clones/${encodeURIComponent(id)}`, { method:'DELETE' });
+        toast(`Removed shadow clone ${id}.`, 'info');
         await loadAgents(); await loadStats();
       } else if (action === 'details') {
         const agent = state.agents.find(a => a.id === id) || await api(`/api/agents/${encodeURIComponent(id)}`);
-        showModal(`Agent: ${agent.name}`, `<pre class="pre">${esc(JSON.stringify(agent, null, 2))}</pre>`);
+        showModal(`Configure Agent: ${agent.name}`, `
+          <form id="agentModelForm" class="model-edit-form" data-agent-id="${esc(agent.id)}">
+            <input id="agentModelInput" class="input" value="${esc(agent.model || '')}" placeholder="Optional CLI model override (leave blank for CLI default)" />
+            <button type="submit" class="btn btn-primary btn-sm">Save Model</button>
+          </form>
+          <pre class="pre">${esc(JSON.stringify(agent, null, 2))}</pre>
+        `);
+        $('agentModelForm')?.addEventListener('submit', async (ev) => {
+          ev.preventDefault();
+          const model = $('agentModelInput').value.trim();
+          try {
+            await api(`/api/agents/${encodeURIComponent(agent.id)}`, { method: 'PATCH', body: JSON.stringify({ model }) });
+            toast(`${agent.name} model ${model ? `set to ${model}` : 'reset to CLI default'}.`, 'ok');
+            hideModal();
+            await loadAgents();
+          } catch (err) { showErr(err); }
+        });
       } else if (action === 'task-details') {
         const task = await api(`/api/tasks/${encodeURIComponent(id)}`);
         state.latestTaskId = id;
@@ -743,7 +819,48 @@ function bindUI() {
   });
 }
 
-function showErr(err) { console.error(err); alert(err.message || String(err)); }
+async function refreshAgentsWithSpinner(btn) {
+  setBtnLoading(btn, true, 'Detecting...');
+  try {
+    const list = await api('/api/agents/refresh', { method: 'POST' });
+    const online = list.filter(a => a.type === 'original' && a.status !== 'offline').length;
+    toast(`Detected ${online} installed agent CLI(s).`, 'ok');
+    await loadAgents();
+    await loadStats();
+  } catch (e) { showErr(e); }
+  finally { setBtnLoading(btn, false); }
+}
+
+async function testSingleAgent(id, btn) {
+  setBtnLoading(btn, true, 'Testing...');
+  try {
+    const { agent, test } = await api(`/api/agents/${encodeURIComponent(id)}/test`, { method: 'POST', body: '{}' });
+    if (test.ok) {
+      toast(`${agent.name} responded OK in ${(test.latencyMs / 1000).toFixed(1)}s (${test.authStatus}).`, 'ok');
+    } else {
+      toast(`${agent.name} test failed (${test.authStatus}): ${short(test.error || test.status, 140)}`, 'err', 7000);
+    }
+    await loadAgents();
+  } catch (e) { showErr(e); }
+  finally { setBtnLoading(btn, false); }
+}
+
+async function testAllAgents(btn) {
+  const targets = state.agents.filter(a => a.type === 'original' && a.status !== 'offline');
+  if (!targets.length) { toast('No installed agents to test.', 'warn'); return; }
+  setBtnLoading(btn, true, `Testing ${targets.length}...`);
+  try {
+    const results = await Promise.allSettled(
+      targets.map(a => api(`/api/agents/${encodeURIComponent(a.id)}/test`, { method: 'POST', body: '{}' }))
+    );
+    const okCount = results.filter(r => r.status === 'fulfilled' && r.value?.test?.ok).length;
+    toast(`Live CLI check complete: ${okCount}/${targets.length} agents responded OK.`, okCount === targets.length ? 'ok' : 'warn', 6000);
+    await loadAgents();
+  } catch (e) { showErr(e); }
+  finally { setBtnLoading(btn, false); }
+}
+
+function showErr(err) { console.error(err); toast(err?.message || String(err), 'err', 6500); }
 function debounce(fn, ms) { let t; return (...args) => { clearTimeout(t); t = setTimeout(() => fn(...args), ms); }; }
 
 async function init() {

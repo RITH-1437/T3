@@ -2,15 +2,19 @@ import { BaseCLIAdapter } from './base.js';
 
 export class AgyAdapter extends BaseCLIAdapter {
   buildRunArgs(prompt, options = {}) {
-    // agy --print runs non-interactively. agy ships as a native .exe, so the prompt can be an
-    // argument; if it is ever installed as a .cmd shim, the base adapter refuses unsafe arguments.
-    const args = [];
-    if (options.permission === 'write') args.push('--mode', 'accept-edits');
-    args.push('--print', '--output-format', options.outputFormat || 'text');
+    // agy --print=<prompt> runs a single prompt non-interactively. Attaching the prompt with "="
+    // avoids agy consuming the next flag (e.g. --output-format) as the prompt value, and prevents
+    // prompts starting with "-" from being parsed as flags.
+    const args = [
+      '--mode', options.permission === 'write' ? 'accept-edits' : 'plan',
+      '--output-format', options.outputFormat || 'text',
+      '--disable-slash-commands',
+    ];
     if (options.model) args.push('--model', options.model);
     if (options.agent) args.push('--agent', options.agent);
     if (options.project) args.push('--project', options.project);
-    args.push(prompt);
+    if (options.addDir) args.push('--add-dir', options.addDir);
+    args.push(`--print=${String(prompt || '')}`);
     return { args };
   }
 }

@@ -188,8 +188,14 @@ test('CLI adapters: prompts go over stdin, write steps get edit permission, cmd 
   const codexR = new CodexAdapter({ id: 'codex', cliCommand: 'codex' }).buildRunArgs('x', {}).args;
   assert.equal(codexR[codexR.indexOf('--sandbox') + 1], 'read-only');
 
-  const agy = new AgyAdapter({ id: 'agy', cliCommand: 'agy' }).buildRunArgs('x', { permission: 'write' }).args;
-  assert.deepEqual(agy.slice(0, 2), ['--mode', 'accept-edits']);
+  const agyW = new AgyAdapter({ id: 'agy', cliCommand: 'agy' }).buildRunArgs('-rf "x"', { permission: 'write' }).args;
+  assert.deepEqual(agyW.slice(0, 2), ['--mode', 'accept-edits']);
+  assert.ok(agyW.includes('--output-format'));
+  assert.ok(agyW.includes('--disable-slash-commands'));
+  assert.equal(agyW[agyW.length - 1], '--print=-rf "x"');
+  const agyR = new AgyAdapter({ id: 'agy', cliCommand: 'agy' }).buildRunArgs('x', { permission: 'read' }).args;
+  assert.deepEqual(agyR.slice(0, 2), ['--mode', 'plan']);
+  assert.equal(agyR[agyR.length - 1], '--print=x');
 
   if (process.platform === 'win32') {
     assert.throws(() => resolveInvocation('agy', 'C:\\bin\\agy.cmd', ['--print', 'hi & calc']), /metacharacters/);

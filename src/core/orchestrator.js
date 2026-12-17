@@ -41,12 +41,15 @@ export class Orchestrator {
     emit('agent:update', this.store.getAgent(agentId));
   }
 
-  _agentRunFinished(agentId, { offline = false } = {}) {
+  _agentRunFinished(agentId, { offline = false, authStatus = undefined } = {}) {
     const left = Math.max(0, (this._agentRunCounts.get(agentId) || 1) - 1);
     if (left) this._agentRunCounts.set(agentId, left); else this._agentRunCounts.delete(agentId);
     if (!this.store.getAgent(agentId)) return; // clone removed meanwhile
-    if (offline) this.store.updateAgentStatus(agentId, 'offline', { last_seen_at: now(), current_task: null, progress: 0 });
-    else if (!left) this.store.updateAgentStatus(agentId, 'idle', { last_seen_at: now(), current_task: null, progress: 0 });
+    const patch = { last_seen_at: now(), current_task: null, progress: 0 };
+    if (authStatus) patch.auth_status = authStatus;
+    if (offline) this.store.updateAgentStatus(agentId, 'offline', patch);
+    else if (!left) this.store.updateAgentStatus(agentId, 'idle', patch);
+    else if (authStatus) this.store.updateAgentStatus(agentId, 'busy', { auth_status: authStatus, last_seen_at: now() });
     emit('agent:update', this.store.getAgent(agentId));
   }
 
@@ -1415,7 +1418,7 @@ export class Orchestrator {
         progress: 100,
         finished_at: now(),
       });
-      finishAgentRun({ offline: result.status === 'missing' });
+      finishAgentRun({ offline: result.status === 'missing', authStatus: result.ok ? 'authenticated' : undefined });
       emit('run:completed', { run: updatedRun, sessionId, taskId: task.id, agentId: agent.id, stepId: step.id, changes: persistedChanges });
 
       const outText = result.output || result.stdout || '';

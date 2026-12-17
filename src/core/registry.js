@@ -29,6 +29,7 @@ export class AgentRegistry {
       const existing = this.store.getAgent(def.id);
       const adapter = this.adapters.get(def.id);
       const detection = adapter.detect({ force: true });
+      const keepAuth = existing?.auth_status && existing.auth_status !== 'unknown' && detection.installed;
       this.store.upsertAgent({
         id: def.id,
         name: def.name,
@@ -42,7 +43,7 @@ export class AgentRegistry {
         config: { ...(existing?.config || {}), color: def.color, detectedPath: detection.path, version: detection.version, helpPreview: detection.helpPreview },
         clone_index: null,
         last_seen_at: new Date().toISOString(),
-        auth_status: detection.authStatus,
+        auth_status: keepAuth ? existing.auth_status : detection.authStatus,
       });
     }
     return this.list();
@@ -54,13 +55,35 @@ export class AgentRegistry {
       const detection = adapter.detect({ force: true });
       const existing = this.store.getAgent(def.id);
       if (!existing) continue;
+      const keepAuth = existing.auth_status && existing.auth_status !== 'unknown' && detection.installed;
       this.store.updateAgentStatus(def.id, detection.installed ? (existing.status === 'busy' ? 'busy' : 'idle') : 'offline', {
-        auth_status: detection.authStatus,
+        auth_status: keepAuth ? existing.auth_status : detection.authStatus,
         last_seen_at: new Date().toISOString(),
         config: { ...(existing.config || {}), detectedPath: detection.path, version: detection.version, helpPreview: detection.helpPreview },
       });
     }
     return this.list();
+  }
+
+  async testAgent(agentId, options = {}) {
+    const agent = this.store.getAgent(agentId);
+    if (!agent) throw new Error(`Agent not found: ${agentId}`);
+    const adapter = this.adapterFor(agentId);
+    if (!adapter) throw new Error(`No adapter for agent: ${agentId}`);
+    const result = await adapter.testConnection({
+      cwd: options.cwd,
+      model: agent.model || undefined,
+      timeoutMs: options.timeoutMs ?? 45_000,
+    });
+    const nextStatus = result.status === 'missing'
+      ? 'offline'
+      : (agent.status === 'busy' ? 'busy' : 'idle');
+    this.store.updateAgentStatus(agent.id, nextStatus, {
+      auth_status: result.authStatus,
+      last_seen_at: new Date().toISOString(),
+      config: { ...(agent.config || {}), lastTest: result },
+    });
+    return { agent: this.store.getAgent(agent.id), test: result };
   }
 
   list() { return this.store.listAgents(); }

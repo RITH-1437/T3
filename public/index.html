@@ -96,9 +96,10 @@
               <div class="form-row">
                 <label class="field"><span>Execution mode</span>
                   <select id="objectiveMode">
-                    <option value="single">Single agent (best match)</option>
+                    <option value="collaborative">Collaborative (Audit → Impl → Review → Test)</option>
                     <option value="parallel">Parallel (multiple agents at once)</option>
                     <option value="review">Execute + Review (2 agents)</option>
+                    <option value="single">Single agent (best match)</option>
                   </select>
                 </label>
                 <label class="field"><span>Shadow clones per selected agent</span><input id="objectiveClones" type="number" min="0" max="10" value="0" /></label>
@@ -179,14 +180,26 @@
           </div>
         </div>
         <div class="panel">
-          <div class="panel-head"><div><div class="panel-title">Agent Fleet Overview</div><div class="panel-sub">Original agents and their live status</div></div></div>
+          <div class="panel-head">
+            <div><div class="panel-title">Agent Fleet Overview</div><div class="panel-sub">Original agents, real CLI status, and live connectivity</div></div>
+            <div class="inline-actions">
+              <button class="btn btn-ghost btn-sm" id="testAllAgentsDashBtn">Test All CLIs</button>
+              <button class="btn btn-ghost btn-sm" id="refreshAgentsDashBtn">Re-detect</button>
+            </div>
+          </div>
           <div class="agent-cards" id="dashboardAgents"></div>
         </div>
       </section>
 
       <section class="view" id="view-agents">
         <div class="panel">
-          <div class="panel-head"><div><div class="panel-title">Agent Fleet</div><div class="panel-sub">Real local CLI detection. No simulated connections.</div></div><button class="btn btn-ghost" id="refreshAgentsBtn">Re-detect CLIs</button></div>
+          <div class="panel-head">
+            <div><div class="panel-title">Agent Fleet</div><div class="panel-sub">Real local CLI detection and live ping verification. No simulated connections.</div></div>
+            <div class="inline-actions">
+              <button class="btn btn-primary btn-sm" id="testAllAgentsBtn">Test All CLIs</button>
+              <button class="btn btn-ghost btn-sm" id="refreshAgentsBtn">Re-detect CLIs</button>
+            </div>
+          </div>
           <div class="agent-cards" id="agentFleet"></div>
         </div>
       </section>
@@ -469,6 +482,8 @@
         </div>
           </div>
   </section>
+
+  <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>
 
   <div class="modal" id="modal" aria-hidden="true">
     <div class="modal-card">

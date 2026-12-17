@@ -75,7 +75,7 @@ Copy `.env.example` to `.env` (optional). All settings can also be edited in the
 |---|---|---|---|
 | Codex | `codex` | `codex exec --skip-git-repo-check --sandbox read-only\|workspace-write -` (prompt on stdin) | ✅ Real detection only |
 | Claude Code | `claude` | `claude -p --output-format text [--permission-mode acceptEdits]` (prompt on stdin) | ✅ Real detection only |
-| Antigravity | `agy` | `agy [--mode accept-edits] --print --output-format text <prompt>` | ✅ Real detection only |
+| Antigravity | `agy` | `agy --mode plan\|accept-edits --output-format text --disable-slash-commands --print=<prompt>` | ✅ Real detection + live ping |
 
 Write permission is only granted to implementation/delegation steps, and only while `T3_AGENT_WRITE_ACCESS` is on. Audit, review and Q&A steps run read-only. Detection results are cached for 60 s; **Re-detect** refreshes them.
 

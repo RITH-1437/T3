@@ -236,6 +236,14 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         const id = decodeURIComponent(agentStopMatch[1]);
         return json(res, 200, orchestrator.stopAgentRun(id));
       }
+      const agentTestMatch = pathname.match(/^\/api\/agents\/([^/]+)\/test$/);
+      if (agentTestMatch && method === 'POST') {
+        const id = decodeURIComponent(agentTestMatch[1]);
+        const result = await registry.testAgent(id, { cwd: orchestrator.getSettings().workspaceRoot });
+        orchestrator.audit('user', 'agent.tested', 'agent', id, { ok: result.test.ok, authStatus: result.test.authStatus, latencyMs: result.test.latencyMs });
+        bus.emit('event', { event: 'agent:update', payload: result.agent, ts: new Date().toISOString() });
+        return json(res, 200, result);
+      }
       const agentMatch = pathname.match(/^\/api\/agents\/([^/]+)$/);
       if (agentMatch && method === 'GET') {
         const agent = registry.get(decodeURIComponent(agentMatch[1]));
