@@ -1,8 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { BaseCLIAdapter } from './base.js';
+import { spawnSync } from 'node:child_process';
+import { BaseCLIAdapter, resolveInvocation } from './base.js';
 
 export class ClixadAdapter extends BaseCLIAdapter {
+  getLoginArgs() {
+    return ['login'];
+  }
+
+  checkAuthStatus(resolvedPath) {
+    try {
+      const mjs = resolvedPath && process.platform === 'win32'
+        ? path.join(path.dirname(resolvedPath), 'node_modules', 'clixad', 'dist', 'clixad.mjs')
+        : null;
+      const inv = mjs && fs.existsSync(mjs)
+        ? { cmd: process.execPath, args: [mjs, 'whoami'], shell: false }
+        : resolveInvocation(this.cliCommand, resolvedPath, ['whoami']);
+      const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
+      const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
+      if (/@/.test(out) && !/not logged in/i.test(out)) return 'authenticated';
+      if (/not logged in|please login|sign in/i.test(out)) return 'unauthenticated';
+    } catch {}
+    return 'unknown';
+  }
+
   _detectUncached() {
     const det = super._detectUncached();
     // On Windows, npm installs clixad as a .cmd shim pointing to node_modules/clixad/dist/clixad.mjs.

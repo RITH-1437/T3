@@ -1,6 +1,22 @@
-import { BaseCLIAdapter } from './base.js';
+import { spawnSync } from 'node:child_process';
+import { BaseCLIAdapter, resolveInvocation } from './base.js';
 
 export class AgyAdapter extends BaseCLIAdapter {
+  getLoginArgs() {
+    return ['login'];
+  }
+
+  checkAuthStatus(resolvedPath) {
+    try {
+      const inv = resolveInvocation(this.cliCommand, resolvedPath, ['usage']);
+      const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
+      const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
+      if (r.status === 0 || /gemini api key|quota|plan|credits/i.test(out)) return 'authenticated';
+      if (/not logged in|please login|sign in|unauthenticated/i.test(out)) return 'unauthenticated';
+    } catch {}
+    return 'unknown';
+  }
+
   buildRunArgs(prompt, options = {}) {
     // agy --print=<prompt> runs a single prompt non-interactively. Attaching the prompt with "="
     // avoids agy consuming the next flag (e.g. --output-format) as the prompt value, and prevents

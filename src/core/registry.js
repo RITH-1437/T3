@@ -94,6 +94,30 @@ export class AgentRegistry {
     return { agent: this.store.getAgent(agent.id), test: result };
   }
 
+  async loginAgent(agentId, { cwd, onUpdate } = {}) {
+    const agent = this.store.getAgent(agentId);
+    if (!agent) throw new Error(`Agent not found: ${agentId}`);
+    const adapter = this.adapterFor(agentId);
+    if (!adapter) throw new Error(`No adapter for agent: ${agentId}`);
+    const res = await adapter.startOAuthLogin({
+      cwd,
+      onComplete: () => {
+        try {
+          const det = adapter.detect({ force: true });
+          const cur = this.store.getAgent(agent.id);
+          if (cur) {
+            this.store.updateAgentStatus(agent.id, det.installed ? (cur.status === 'busy' ? 'busy' : 'idle') : 'offline', {
+              auth_status: det.authStatus,
+              last_seen_at: new Date().toISOString(),
+            });
+            onUpdate?.(this.store.getAgent(agent.id));
+          }
+        } catch {}
+      },
+    });
+    return { agent: this.get(agent.id), login: res };
+  }
+
   _attachSkills(agent) {
     if (!agent) return null;
     const baseId = agent.parent_id || agent.id;

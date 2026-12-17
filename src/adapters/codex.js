@@ -1,6 +1,22 @@
-import { BaseCLIAdapter } from './base.js';
+import { spawnSync } from 'node:child_process';
+import { BaseCLIAdapter, resolveInvocation } from './base.js';
 
 export class CodexAdapter extends BaseCLIAdapter {
+  getLoginArgs() {
+    return ['login'];
+  }
+
+  checkAuthStatus(resolvedPath) {
+    try {
+      const inv = resolveInvocation(this.cliCommand, resolvedPath, ['login', 'status']);
+      const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
+      const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
+      if (/logged in/i.test(out)) return 'authenticated';
+      if (/not logged in|unauthenticated/i.test(out)) return 'unauthenticated';
+    } catch {}
+    return 'unknown';
+  }
+
   buildRunArgs(prompt, options = {}) {
     // codex exec reads instructions from stdin ("-"), avoiding cmd.exe escaping & length limits on Windows.
     // --skip-git-repo-check: T3 workspaces are not always git repos (codex refuses otherwise).

@@ -48,6 +48,7 @@ export class BaseCLIAdapter {
     const found = detectCommand(this.cliCommand);
     const help = found.installed ? safeReadHelp(this.cliCommand) : { ok: false, text: 'CLI not found on PATH', status: -1 };
     const version = found.installed ? this.version(found.path) : null;
+    const authStatus = found.installed ? this.checkAuthStatus(found.path, help.text) : 'missing';
     return {
       id: this.id,
       installed: found.installed,
@@ -55,7 +56,64 @@ export class BaseCLIAdapter {
       version,
       helpOk: help.ok,
       helpPreview: short(help.text, 800),
-      authStatus: this.inferAuthStatus(help.text),
+      authStatus,
+    };
+  }
+
+  /** Subclasses override this to probe real OAuth/session status quickly. */
+  checkAuthStatus(resolvedPath, helpText) {
+    return this.inferAuthStatus(helpText);
+  }
+
+  /** Subclasses override this to return CLI args that start the official OAuth browser login. */
+  getLoginArgs() {
+    return ['login'];
+  }
+
+  /** Launch the CLI's official OAuth browser sign-in flow and capture any verification URL. */
+  async startOAuthLogin({ cwd = process.cwd(), onComplete } = {}) {
+    const det = this.detect({ force: true });
+    if (!det.installed) {
+      return { ok: false, error: `${this.cliCommand} is not installed or not on PATH.` };
+    }
+    const loginArgs = this.getLoginArgs();
+    const inv = det.nodeEntry
+      ? { cmd: process.execPath, args: [det.nodeEntry, ...loginArgs], shell: false }
+      : resolveInvocation(this.cliCommand, det.path, loginArgs);
+
+    const child = spawn(inv.cmd, inv.args, {
+      cwd,
+      env: { ...process.env },
+      shell: inv.shell,
+      windowsHide: false, // allow OAuth browser/prompt launch cleanly on Windows
+    });
+
+    let output = '';
+    const collect = (d) => {
+      output += redactSecrets(d.toString('utf8'));
+      if (output.length > 8000) output = output.slice(-8000);
+    };
+    child.stdout?.on('data', collect);
+    child.stderr?.on('data', collect);
+    child.on('close', (code) => {
+      onComplete?.({ ok: code === 0, exitCode: code, output });
+    });
+
+    // Wait briefly (up to 2.5s) to capture any printed OAuth URL or immediate completion
+    await new Promise((r) => {
+      const t = setTimeout(r, 2500);
+      child.once('close', () => { clearTimeout(t); r(); });
+      child.once('error', () => { clearTimeout(t); r(); });
+    });
+
+    const urlMatch = output.match(/https?:\/\/[^\s"'<>]+/i);
+    return {
+      ok: true,
+      started: true,
+      pid: child.pid ?? null,
+      command: `${this.cliCommand} ${loginArgs.join(' ')}`,
+      authUrl: urlMatch ? urlMatch[0] : null,
+      output: short(output.trim(), 600),
     };
   }
 

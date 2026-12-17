@@ -14,7 +14,8 @@ export const CONTROL_COMMANDS = [
   { name: 'compact', usage: '/compact', description: 'Archive context to Archive Port (7434) and clear live chat' },
   { name: 'clear', usage: '/clear', description: 'Alias for /compact (archive & clear live context)' },
   { name: 'remember', usage: '/remember <title> :: <content>', description: 'Save a fact or rule to Shared Second Brain' },
-  { name: 'test', usage: '/test [codex|claude|agy]', description: 'Ping real agent CLI(s) to verify connectivity & auth' },
+  { name: 'test', usage: '/test [codex|claude|agy|opencode|clixad]', description: 'Ping real agent CLI(s) to verify connectivity & auth' },
+  { name: 'login', usage: '/login <codex|claude|agy|opencode|clixad>', description: 'Start official OAuth browser sign-in for an agent CLI' },
   { name: 'model', usage: '/model <agent> <model|default>', description: 'Set or reset a CLI model override for an agent' },
   { name: 'skills', usage: '/skills [codex|claude|agy]', description: 'List active skills assigned to main agents' },
   { name: 'skill', usage: '/skill <name> :: <instructions>', description: 'Create a new skill for all main agents (Codex, Claude, Antigravity)' },
@@ -340,6 +341,19 @@ export async function executeControlCommand(orchestrator, rawText, { sessionId =
       lines.push(`- **${r.agent.name}**: \`${icon}\` (${(r.test.latencyMs / 1000).toFixed(1)}s · auth: \`${r.test.authStatus}\`)${r.test.error ? ` — ${short(r.test.error, 100)}` : ''}`);
     }
     return reply(results.every(r => r.test.ok), lines.join('\n'), { results });
+  }
+
+  if (name === 'login') {
+    if (!argsText) return reply(false, 'Usage: `/login <codex|claude|agy|opencode|clixad>`');
+    const originals = agents.filter(a => a.type === 'original');
+    const targetId = resolveAgentId(argsText.split(/\s+/)[0], originals);
+    if (!targetId) return reply(false, `Agent not found: \`${argsText}\`.`);
+    const { agent, login } = await orchestrator.registry.loginAgent(targetId, {
+      cwd: orchestrator.getSettings().workspaceRoot,
+    });
+    if (!login.ok) return reply(false, `Could not start OAuth login for **${agent.name}**: ${login.error}`);
+    const urlLine = login.authUrl ? `\nOpen OAuth URL: ${login.authUrl}` : '';
+    return reply(true, `Started OAuth login for **${agent.name}** (\`${login.command}\`). Complete sign-in in your browser, then click **Re-detect**.${urlLine}`, { agent, login });
   }
 
   if (name === 'model') {

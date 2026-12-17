@@ -1,4 +1,5 @@
-import { BaseCLIAdapter } from './base.js';
+import { spawnSync } from 'node:child_process';
+import { BaseCLIAdapter, resolveInvocation } from './base.js';
 import { redactSecrets } from '../core/utils.js';
 
 /** Short one-line summary of a tool call, e.g. "Bash: npm test" or "Edit: src/app.js". */
@@ -83,6 +84,21 @@ export class ClaudeStreamParser {
 }
 
 export class ClaudeAdapter extends BaseCLIAdapter {
+  getLoginArgs() {
+    return ['auth', 'login'];
+  }
+
+  checkAuthStatus(resolvedPath) {
+    try {
+      const inv = resolveInvocation(this.cliCommand, resolvedPath, ['auth', 'status']);
+      const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
+      const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
+      if (/"loggedIn"\s*:\s*true/i.test(out)) return 'authenticated';
+      if (/"loggedIn"\s*:\s*false/i.test(out) || /not logged in/i.test(out)) return 'unauthenticated';
+    } catch {}
+    return 'unknown';
+  }
+
   buildRunArgs(prompt, options = {}) {
     // claude -p/--print runs non-interactively and reads the prompt from stdin when none is given.
     // stdin avoids Windows command-line length limits, cmd.exe shim re-parsing, and prompts that

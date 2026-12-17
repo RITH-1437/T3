@@ -248,6 +248,16 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         bus.emit('event', { event: 'agent:update', payload: result.agent, ts: new Date().toISOString() });
         return json(res, 200, result);
       }
+      const agentLoginMatch = pathname.match(/^\/api\/agents\/([^/]+)\/login$/);
+      if (agentLoginMatch && method === 'POST') {
+        const id = decodeURIComponent(agentLoginMatch[1]);
+        const result = await registry.loginAgent(id, {
+          cwd: orchestrator.getSettings().workspaceRoot,
+          onUpdate: (updated) => bus.emit('event', { event: 'agent:update', payload: updated, ts: new Date().toISOString() }),
+        });
+        orchestrator.audit('user', 'agent.oauth_login', 'agent', id, { ok: result.login.ok, command: result.login.command });
+        return json(res, 200, result);
+      }
       const agentMatch = pathname.match(/^\/api\/agents\/([^/]+)$/);
       if (agentMatch && method === 'GET') {
         const agent = registry.get(decodeURIComponent(agentMatch[1]));

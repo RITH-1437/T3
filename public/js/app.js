@@ -251,6 +251,7 @@ function agentCard(agent, { showControls = false } = {}) {
   const actions = `
     <div class="agent-actions">
       <button class="btn btn-ghost btn-sm" data-action="test-agent" data-id="${esc(agent.id)}" ${agent.status === 'offline' ? 'disabled' : ''}>Test CLI</button>
+      ${!isClone && agent.status !== 'offline' ? `<button class="btn btn-ghost btn-sm" data-action="oauth-login" data-id="${esc(agent.id)}" title="Sign in or reconnect via official OAuth">${agent.auth_status === 'authenticated' ? 'OAuth' : 'Connect OAuth'}</button>` : ''}
       ${showControls ? (!isClone
         ? `<button class="btn btn-ghost btn-sm" data-action="clone" data-id="${esc(agent.id)}">Spawn Clone</button>`
         : `<button class="btn btn-ghost btn-sm btn-danger" data-action="remove-clone" data-id="${esc(agent.id)}">Remove Clone</button>`) : ''}
@@ -1075,6 +1076,23 @@ function bindUI() {
     try {
       if (action === 'test-agent') {
         await testSingleAgent(id, btn);
+      } else if (action === 'oauth-login') {
+        setBtnLoading(btn, true, 'Opening OAuth...');
+        try {
+          const { agent, login } = await api(`/api/agents/${encodeURIComponent(id)}/login`, { method: 'POST', body: '{}' });
+          if (login.ok) {
+            toast(`OAuth sign-in started for ${agent.name} (${login.command}). Complete in browser.`, 'ok', 7000);
+            if (login.authUrl) {
+              showModal(`OAuth Login — ${agent.name}`, `
+                <p class="form-note" style="margin-bottom:12px">Complete sign-in in your browser using the official provider OAuth URL below, then click <strong>Re-detect</strong>.</p>
+                <div class="confirm-detail"><a href="${esc(login.authUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-hover)">${esc(login.authUrl)}</a></div>
+              `);
+            }
+          } else {
+            toast(`OAuth failed for ${id}: ${login.error || 'unknown error'}`, 'err', 7000);
+          }
+          await loadAgents();
+        } finally { setBtnLoading(btn, false); }
       } else if (action === 'clone') {
         const c = await api('/api/clones', { method:'POST', body: JSON.stringify({ parentId: id }) });
         toast(`Spawned shadow clone ${c.name}.`, 'ok');
