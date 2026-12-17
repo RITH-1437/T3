@@ -117,6 +117,25 @@ export class Store {
   listTasks(limit = 100) {
     return this.db.prepare('SELECT * FROM tasks ORDER BY created_at DESC LIMIT ?').all(limit).map(r => this._task(r));
   }
+  /**
+   * Delete a task and its history in one transaction. Runs, run logs and workspace change records
+   * cascade; bus messages are removed (their FK has no ON DELETE rule); retries of this task and
+   * collaboration sessions/messages keep existing but lose the link.
+   */
+  deleteTask(id) {
+    if (!this.getTask(id)) return false;
+    this.db.exec('BEGIN');
+    try {
+      this.db.prepare('DELETE FROM messages WHERE task_id=?').run(id);
+      this.db.prepare('UPDATE tasks SET parent_task_id=NULL WHERE parent_task_id=?').run(id);
+      this.db.prepare('DELETE FROM tasks WHERE id=?').run(id);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    return true;
+  }
   updateTask(id, patch) {
     const existing = this.getTask(id);
     if (!existing) return null;

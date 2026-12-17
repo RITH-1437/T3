@@ -1,0 +1,60 @@
+---
+name: xlsx
+description: Use this skill any time a spreadsheet file is the primary input or output. This means any task where the user wants to: open, read, edit, or fix an existing .xlsx, .xlsm, .xltx, .c
+agents: codex, claude, agy
+enabled: true
+---
+# XLSX creation, editing, and analysis
+
+| Task | Approach |
+|---|---|
+| **Create** or **edit** with formulas/formatting | `openpyxl` — see gotchas below |
+| **Bulk data** in or out | `pandas` (`read_excel`, `to_excel`) |
+| **Quick look** at a sheet | `markitdown file.xlsx` — `## SheetName` per sheet; reads `.xlsm` too. No cell coordinates, so don't plan edits from it |
+| **Read** a model (formulas *and* values) | two `load_workbook` passes — see gotchas |
+
+> `openpyxl`, `pandas`, and `markitdown` are preinstalled — do not run `pip install` first; write the script and import directly. Only if an import fails (or the `markitdown` command is missing): `pip install` the missing package.
+
+> Script paths below are relative to this skill's directory.
+
+## Requirements for every output
+
+- **Professional font** (Arial, Times New Roman) throughout, unless the user says otherwise.
+- **Zero formula errors.** Never ship while `recalc.py` reports `errors_found`; the one exception is under `not_computed` below. If you think an error predates you, prove it: load the *original* with `data_only=True` and look at that cell. An error you introduced looks exactly like one you inherited.
+- **Use formulas, never hardcoded results.** Write `sheet['B10'] = '=SUM(B2:B9)'`, not the Python-computed total. The sheet must recalculate when its inputs change.
+- **Follow the user's spec literally.** Exact tab names, exact column headers, and the formula they spelled out. A redesign that computes something else fails, however elegant.
+- **Document every assumption and hardcoded number** where the reader will see it — a cell comment, or an adjacent cell at a table's end. Cite a real source when one exists (`Source: Company 10-K, FY2024, Page 45, Revenue Note, [SEC EDGAR URL]`); when the number came from the user, say so plainly.
+- **A workbook *you create* for someone to fill in** needs a short legend naming which cells to edit, and one example row of realistic values showing the expected format. Never add such a row to a file you were asked to edit.
+- **Editing an existing file: match its conventions exactly.** They override every guideline here. Find its designated input cells first — a distinct font color, fill, or shading marks them — write only there, and leave every existing formula untouched.
+
+## Recalculate (mandatory whenever the file contains formulas)
+
+openpyxl writes formulas as strings with **no cached values**. Until you recalculate, every
+formula cell reads back as `None` to anything reading cached values — `pandas`,
+`load_workbook(data_only=True)`, and most previewers.
+
+```bash
+python scripts/recalc.py output.xlsx [timeout_seconds]   # default 30
+```
+
+LibreOffice computes the formulas **on a copy**, only their values go into your file, and you get JSON:
+`status` (`success` | `errors_found`), `total_formulas`, `total_errors`, and an
+`error_summary` naming up to 100 cells per error type (`locations_truncated` says how many it
+withheld — trust `total_errors`, not the length of the list). Fix what it names and run it
+again. **JSON with an `error` key instead of a `status` means nothing was recalculated**, and
+only that case exits non-zero — `errors_found` exits 0, so never treat a clean exit as a clean
+workbook.
+
+**A green recalc proves your formulas *evaluate*, not that they are *right*.** An off-by-one
+range or a reference to the wrong row yields a clean, error-free file with wrong numbers.
+Write 2–3 formulas first and check they pull the values you expect, before building out a grid.
+
+**`not_computed` lists formulas LibreOffice cannot evaluate, even on `success`**: a function it lacks
+(`_xlfn.XLOOKUP`, `_xlfn.LET`…) or a link to another workbook (`='[1]Returns Analysis'!$B$2`). They
+keep what they held: after an openpyxl save, nothing until Excel opens it. For their numbers sooner,
+read the original with `data_only=True`; keep the formulas. A sound formula depending on a listed one,
+directly or not, reports `#NAME?` too: leave it and tell the user
+
+...[trimmed for token efficiency]
+
+> Imported via https://www.scriptbyai.com/most-popular-agent-skills/ (https://raw.githubusercontent.com/anthropics/skills/main/skills/xlsx/SKILL.md)

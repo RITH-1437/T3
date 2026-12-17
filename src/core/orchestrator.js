@@ -1038,6 +1038,51 @@ export class Orchestrator {
     return { ok: true, sessionId, targetAgentId, redirects: ctrl.redirects };
   }
 
+  /** Statuses whose task may still be executing; these must be cancelled before deletion. */
+  static ACTIVE_TASK_STATUSES = ['pending', 'planning', 'running'];
+
+  _isTaskActive(task) {
+    if (Orchestrator.ACTIVE_TASK_STATUSES.includes(task.status)) return true;
+    for (const meta of this.activeRuns.values()) if (meta.taskId === task.id) return true;
+    return false;
+  }
+
+  /** Delete a finished (or awaiting-approval) task. Throws with `status = 409` while it is active. */
+  deleteTask(taskId) {
+    const task = this.store.getTask(taskId);
+    if (!task) {
+      const err = new Error('Task not found');
+      err.status = 404;
+      throw err;
+    }
+    if (this._isTaskActive(task)) {
+      const err = new Error('Task is still active. Cancel it before deleting.');
+      err.status = 409;
+      throw err;
+    }
+    this.store.deleteTask(taskId);
+    this.audit('user', 'task.deleted', 'task', taskId, { objective: short(task.objective, 120), status: task.status });
+    emit('task:deleted', { id: taskId });
+    return { deleted: true, id: taskId };
+  }
+
+  /** Delete every task that is no longer active. Returns the ids removed and how many were kept. */
+  deleteFinishedTasks() {
+    const tasks = this.store.listTasks(100000);
+    const ids = [];
+    let kept = 0;
+    for (const task of tasks) {
+      if (this._isTaskActive(task)) { kept++; continue; }
+      this.store.deleteTask(task.id);
+      ids.push(task.id);
+    }
+    if (ids.length) {
+      this.audit('user', 'task.deleted', 'task', null, { count: ids.length, bulk: true });
+      emit('task:deleted', { ids });
+    }
+    return { deleted: ids.length, ids, kept };
+  }
+
   listControlCommands() {
     return CONTROL_COMMANDS;
   }

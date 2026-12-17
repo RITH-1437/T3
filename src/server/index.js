@@ -458,7 +458,20 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         });
         return json(res, 201, task);
       }
+      if (method === 'DELETE' && pathname === '/api/tasks') {
+        // Bulk delete only finished tasks; active ones are always kept.
+        if (url.searchParams.get('scope') !== 'finished') throw new HttpError(400, 'Use ?scope=finished to delete finished tasks');
+        return json(res, 200, orchestrator.deleteFinishedTasks());
+      }
       const taskMatch = pathname.match(/^\/api\/tasks\/([^/]+)$/);
+      if (taskMatch && method === 'DELETE') {
+        try {
+          return json(res, 200, orchestrator.deleteTask(decodeURIComponent(taskMatch[1])));
+        } catch (err) {
+          if (err.status) throw new HttpError(err.status, err.message);
+          throw err;
+        }
+      }
       if (taskMatch && method === 'GET') {
         const task = store.getTask(decodeURIComponent(taskMatch[1]));
         if (!task) return json(res, 404, { error: 'Task not found' });
