@@ -1118,7 +1118,7 @@ export class Orchestrator {
         to_agent_id: 'user',
         kind: 'control',
         content: res.message,
-        metadata: { command: res.command, ok: res.ok },
+        metadata: { command: res.command, ok: res.ok, ...(res.data?.theme ? { theme: res.data.theme } : {}) },
       });
     }
     return res;

@@ -46,7 +46,7 @@ const KIND_LABELS = {
 // Messages that should light up the chat button's unread badge while the chat is closed.
 const NOTIFY_KINDS = new Set(['output', 'answer', 'question', 'finding', 'review', 'conflict', 'decision', 'summary', 'delegation']);
 
-export function createCollabController({ api, getState, onGlobalRefresh, onIndicators, onError, onToast, onConfirm }) {
+export function createCollabController({ api, getState, onGlobalRefresh, onIndicators, onError, onToast, onConfirm, onTheme }) {
   const reportErr = (err) => {
     console.error('[collab]', err);
     if (onError) onError(err);
@@ -1012,10 +1012,11 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         // Handle slash control commands (/help, /status, /pause, /stop, /compact, /clone, /test, /remember, /model...)
         if (text.startsWith('/')) {
           if (collab.activeSession && !collab.composerNewMode) {
-            await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/messages`, {
+            const res = await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/messages`, {
               method: 'POST',
               body: JSON.stringify({ channel: collab.channel, content: text }),
             });
+            if (res?.data?.theme) onTheme?.(res.data.theme);
             input.value = '';
           } else if (/^\/clear\s*$/i.test(text)) {
             // Nothing to archive without an open session: clear the composer and last result.
@@ -1035,6 +1036,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
               if (body?.handled) res = body;
               else throw err;
             }
+            if (res?.data?.theme) onTheme?.(res.data.theme);
             input.value = '';
             showCmdResult(res);
             onGlobalRefresh?.({ event: 'agent:update' });

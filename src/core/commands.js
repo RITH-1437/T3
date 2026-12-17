@@ -18,7 +18,11 @@ export const CONTROL_COMMANDS = [
   { name: 'model', usage: '/model <agent> <model|default>', description: 'Set or reset a CLI model override for an agent' },
   { name: 'skills', usage: '/skills [codex|claude|agy]', description: 'List active skills assigned to main agents' },
   { name: 'skill', usage: '/skill <name> :: <instructions>', description: 'Create a new skill for all main agents (Codex, Claude, Antigravity)' },
+  { name: 'theme', usage: '/theme [obsidian|midnight|carbon|light] [diff <github|high-contrast|colorblind|minimal>]', description: 'Switch UI color theme and diff code palette' },
 ];
+
+export const UI_THEMES = ['obsidian', 'midnight', 'carbon', 'light'];
+export const DIFF_THEMES = ['github', 'high-contrast', 'colorblind', 'minimal'];
 
 export function parseControlCommand(rawText) {
   const text = String(rawText || '').trim();
@@ -391,6 +395,42 @@ export async function executeControlCommand(orchestrator, rawText, { sessionId =
     });
     orchestrator.audit('user', 'skill.saved', 'skill', saved.id, { agents: saved.agents, via: '/skill' });
     return reply(true, `Created skill **${saved.name}** for all main agents (\`${saved.agents.join(', ')}\`).`, { skill: saved });
+  }
+
+  if (name === 'theme') {
+    const tokens = argsText.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!tokens.length) {
+      return reply(true, [
+        '**Theme & Diff Code Switcher**',
+        `- UI themes: ${UI_THEMES.map(t => `\`${t}\``).join(', ')}`,
+        `- Diff code styles: ${DIFF_THEMES.map(d => `\`${d}\``).join(', ')}`,
+        '- Examples: `/theme light`, `/theme carbon`, `/theme diff colorblind`, `/theme midnight high-contrast`',
+      ].join('\n'), { uiThemes: UI_THEMES, diffThemes: DIFF_THEMES });
+    }
+
+    let ui = null;
+    let diff = null;
+    for (let i = 0; i < tokens.length; i++) {
+      const t = tokens[i];
+      if (t === 'diff' && tokens[i + 1]) {
+        const next = tokens[++i];
+        if (!DIFF_THEMES.includes(next)) {
+          return reply(false, `Unknown diff style \`${next}\`. Choose: ${DIFF_THEMES.map(d => `\`${d}\``).join(', ')}.`);
+        }
+        diff = next;
+      } else if (UI_THEMES.includes(t)) {
+        ui = t;
+      } else if (DIFF_THEMES.includes(t)) {
+        diff = t;
+      } else {
+        return reply(false, `Unknown theme option \`${t}\`. UI: ${UI_THEMES.join(', ')} | Diff: ${DIFF_THEMES.join(', ')}.`);
+      }
+    }
+
+    const changed = [];
+    if (ui) changed.push(`UI theme → \`${ui}\``);
+    if (diff) changed.push(`Diff code → \`${diff}\``);
+    return reply(true, `Switched ${changed.join(' · ')}.`, { theme: { ui, diff } });
   }
 
   return reply(false, `Unknown command \`/${name}\`. Type \`/help\` to see available control commands.`);

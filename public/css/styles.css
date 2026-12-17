@@ -31,8 +31,91 @@
 
   --radius: 12px;
   --radius-sm: 8px;
+  --diff-hdr: #38bdf8;
+  --diff-hunk: #a5b4fc;
+  --diff-add: #34d399;
+  --diff-add-bg: rgba(16, 185, 129, 0.1);
+  --diff-del: #fda4af;
+  --diff-del-bg: rgba(244, 63, 94, 0.1);
+  --diff-ctx: #a1a1aa;
   --sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, monospace;
+}
+
+/* UI Color Themes (/theme midnight | carbon | light) */
+:root[data-theme="midnight"] {
+  --bg: #0b1120;
+  --bg-subtle: #0f172a;
+  --surface: #111c33;
+  --surface-2: #16233d;
+  --surface-3: #1e2e4f;
+  --border: rgba(148, 163, 184, 0.14);
+  --border-strong: rgba(148, 163, 184, 0.26);
+  --accent: #0ea5e9;
+  --accent-hover: #38bdf8;
+  --accent-soft: rgba(14, 165, 233, 0.15);
+  --accent-border: rgba(56, 189, 248, 0.4);
+}
+:root[data-theme="carbon"] {
+  --bg: #0d1117;
+  --bg-subtle: #11161d;
+  --surface: #161b22;
+  --surface-2: #1c222b;
+  --surface-3: #242b36;
+  --border: rgba(240, 246, 252, 0.1);
+  --border-strong: rgba(240, 246, 252, 0.2);
+  --accent: #10a37f;
+  --accent-hover: #19c37d;
+  --accent-soft: rgba(16, 163, 127, 0.15);
+  --accent-border: rgba(16, 163, 127, 0.42);
+}
+:root[data-theme="light"] {
+  --bg: #f4f4f5;
+  --bg-subtle: #fafafa;
+  --surface: #ffffff;
+  --surface-2: #f4f4f5;
+  --surface-3: #e4e4e7;
+  --border: rgba(24, 24, 27, 0.1);
+  --border-strong: rgba(24, 24, 27, 0.2);
+  --text: #09090b;
+  --text-2: #27272a;
+  --muted: #52525b;
+  --muted-2: #71717a;
+  --accent: #4f46e5;
+  --accent-hover: #4338ca;
+  --accent-soft: rgba(79, 70, 229, 0.1);
+  --accent-border: rgba(79, 70, 229, 0.34);
+  --diff-hdr: #0284c7;
+  --diff-hunk: #6366f1;
+  --diff-add: #047857;
+  --diff-add-bg: rgba(16, 185, 129, 0.14);
+  --diff-del: #be123c;
+  --diff-del-bg: rgba(244, 63, 94, 0.13);
+  --diff-ctx: #52525b;
+}
+:root[data-theme="light"] .topbar { background: rgba(255, 255, 255, 0.9); }
+
+/* Diff Code Themes (/theme diff high-contrast | colorblind | minimal) */
+:root[data-diff-theme="high-contrast"] {
+  --diff-add: #4ade80;
+  --diff-add-bg: rgba(34, 197, 94, 0.22);
+  --diff-del: #fb7185;
+  --diff-del-bg: rgba(244, 63, 94, 0.24);
+  --diff-hunk: #c084fc;
+}
+:root[data-diff-theme="colorblind"] {
+  --diff-add: #38bdf8;
+  --diff-add-bg: rgba(56, 189, 248, 0.18);
+  --diff-del: #fb923c;
+  --diff-del-bg: rgba(251, 146, 60, 0.18);
+  --diff-hunk: #a78bfa;
+}
+:root[data-diff-theme="minimal"] {
+  --diff-add: var(--text);
+  --diff-add-bg: rgba(16, 185, 129, 0.06);
+  --diff-del: var(--muted);
+  --diff-del-bg: rgba(244, 63, 94, 0.06);
+  --diff-hunk: var(--muted-2);
 }
 
 *, *::before, *::after { box-sizing: border-box; }
@@ -1119,11 +1202,11 @@ textarea { resize: vertical; min-height: 84px; line-height: 1.5; }
 .preview-mode-btns { display: flex; gap: 4px; }
 .active-pill { border-color: var(--accent); color: var(--accent-hover); }
 .diff-view { margin: 0; padding: 10px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); font-family: var(--mono); font-size: 11px; line-height: 1.5; overflow: auto; flex: 1; }
-.diff-hdr { color: #38bdf8; display: block; }
-.diff-hunk { color: #a5b4fc; display: block; }
-.diff-add { color: #34d399; background: rgba(16, 185, 129, 0.1); display: block; }
-.diff-del { color: #fda4af; background: rgba(244, 63, 94, 0.1); display: block; }
-.diff-ctx { color: var(--muted); display: block; }
+.diff-hdr { color: var(--diff-hdr); display: block; }
+.diff-hunk { color: var(--diff-hunk); display: block; }
+.diff-add { color: var(--diff-add); background: var(--diff-add-bg); border-left: 2px solid var(--diff-add); padding-left: 6px; display: block; }
+.diff-del { color: var(--diff-del); background: var(--diff-del-bg); border-left: 2px solid var(--diff-del); padding-left: 6px; display: block; }
+.diff-ctx { color: var(--diff-ctx); padding-left: 8px; display: block; }
 .preview-code { flex: 1; max-height: 340px; overflow: auto; }
 .preview-iframe { width: 100%; min-height: 240px; flex: 1; border: 1px solid var(--border); border-radius: var(--radius-sm); background: #fff; }
 

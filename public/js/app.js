@@ -90,6 +90,26 @@ function agentIcon(agent) {
   return `<div class="agent-icon" style="background:${color};color:#fff">${esc(label)}</div>`;
 }
 
+function applyTheme({ ui, diff } = {}) {
+  const root = document.documentElement;
+  if (ui) {
+    if (ui === 'obsidian') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', ui);
+    localStorage.setItem('t3_theme_ui', ui);
+  }
+  if (diff) {
+    if (diff === 'github') root.removeAttribute('data-diff-theme');
+    else root.setAttribute('data-diff-theme', diff);
+    localStorage.setItem('t3_theme_diff', diff);
+  }
+}
+
+// Restore saved UI & diff themes immediately on load
+applyTheme({
+  ui: localStorage.getItem('t3_theme_ui') || 'obsidian',
+  diff: localStorage.getItem('t3_theme_diff') || 'github',
+});
+
 function toast(message, kind = 'info', ttlMs = 4200) {
   const stack = $('toastStack');
   if (!stack) return;
@@ -682,6 +702,7 @@ const collabCtrl = createCollabController({
   onError: showErr,
   onToast: toast,
   onConfirm: confirmDialog,
+  onTheme: applyTheme,
 });
 
 function openChat({ newMission = false } = {}) {

@@ -80,6 +80,18 @@ test('slash control commands: parse, help, status, agents, clone, remember, mode
     assert.equal(compact.data?.compacted, true);
     assert.equal(archiveStore.count(), 1);
 
+    const themeList = await orchestrator.sendChatMessage(session.id, { content: '/theme' });
+    assert.equal(themeList.ok, true);
+    assert.ok(themeList.message.includes('obsidian'));
+    assert.ok(themeList.message.includes('colorblind'));
+
+    const themeSet = await orchestrator.sendChatMessage(session.id, { content: '/theme carbon diff colorblind' });
+    assert.equal(themeSet.ok, true);
+    assert.deepEqual(themeSet.data?.theme, { ui: 'carbon', diff: 'colorblind' });
+
+    const themeBad = await orchestrator.sendChatMessage(session.id, { content: '/theme neon-unicorn' });
+    assert.equal(themeBad.ok, false);
+
     const unknown = await orchestrator.sendChatMessage(session.id, { content: '/doesnotexist' });
     assert.equal(unknown.ok, false);
     assert.ok(unknown.message.includes('Unknown command'));
