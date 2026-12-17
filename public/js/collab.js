@@ -2,6 +2,25 @@
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = (s, n = 160) => { const t = String(s || ''); return t.length > n ? t.slice(0, n) + '...' : t; };
+
+/** Safe, CSP-compliant rich text formatter (escapes all HTML first). */
+function formatRichText(raw) {
+  const text = String(raw ?? '');
+  if (!text) return '';
+  const parts = text.split(/```(?:[a-zA-Z0-9_-]+)?\n?([\s\S]*?)```/g);
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) {
+      out.push(`<pre class="code-block"><code>${esc(parts[i].replace(/\n$/, ''))}</code></pre>`);
+    } else if (parts[i]) {
+      const formatted = esc(parts[i])
+        .replace(/`([^`\n]+)`/g, '<code class="inline-code">$1</code>')
+        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+      out.push(`<p>${formatted}</p>`);
+    }
+  }
+  return out.join('');
+}
 const fmtClock = (iso) => {
   if (!iso) return '';
   try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); } catch { return ''; }
@@ -27,7 +46,14 @@ const KIND_LABELS = {
 // Messages that should light up the chat button's unread badge while the chat is closed.
 const NOTIFY_KINDS = new Set(['output', 'answer', 'question', 'finding', 'review', 'conflict', 'decision', 'summary', 'delegation']);
 
-export function createCollabController({ api, getState, onGlobalRefresh, onIndicators }) {
+export function createCollabController({ api, getState, onGlobalRefresh, onIndicators, onError, onToast }) {
+  const reportErr = (err) => {
+    console.error('[collab]', err);
+    if (onError) onError(err);
+  };
+  const notify = (msg, kind = 'info') => {
+    if (onToast) onToast(msg, kind);
+  };
   const collab = {
     open: false, // is the floating chat panel visible
     unreadWhileClosed: 0,
@@ -183,11 +209,11 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     const approveBtn = $('collabApproveBtn');
     const redirectBtn = $('collabRedirectToggleBtn');
 
-    if (pauseBtn) { pauseBtn.style.display = isRunning && !isPaused ? '' : 'none'; }
-    if (resumeBtn) { resumeBtn.style.display = isPaused ? '' : 'none'; }
-    if (approveBtn) { approveBtn.style.display = isAwaiting ? '' : 'none'; }
-    if (stopBtn) { stopBtn.disabled = !(isRunning || isPaused || isAwaiting); }
-    if (redirectBtn) { redirectBtn.disabled = !s; }
+    if (pauseBtn) pauseBtn.hidden = !(isRunning && !isPaused);
+    if (resumeBtn) resumeBtn.hidden = !isPaused;
+    if (approveBtn) approveBtn.hidden = !isAwaiting;
+    if (stopBtn) stopBtn.disabled = !(isRunning || isPaused || isAwaiting);
+    if (redirectBtn) redirectBtn.disabled = !s;
 
     // Update redirect target selector
     const redirTarget = $('collabRedirectTarget');
@@ -260,6 +286,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
   function renderComposerAgentChips() {
     const chips = $('collabAgentChips');
     if (!chips) return;
+    chips.dataset.bound = '1';
     const prevChecked = new Set([...chips.querySelectorAll('input:checked')].map(i => i.value));
     const originals = (getState().agents || []).filter(a => a.type === 'original');
     chips.innerHTML = originals.map(a => `
@@ -284,18 +311,18 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       if (sub) sub.textContent = collab.activeSession && !collab.composerNewMode
         ? `Mission: ${short(collab.activeSession.objective, 90)}`
         : 'Submit a task to CEO T3 to launch real-time multi-agent collaboration.';
-      if (backBtn) backBtn.style.display = 'none';
+      if (backBtn) backBtn.hidden = true;
       if (composerInput) {
         composerInput.placeholder = collab.activeSession && !collab.composerNewMode
           ? 'Message team, redirect CEO T3, or @codex / @claude / @agy directly...'
-          : 'Describe your task for CEO T3 (e.g. Audit this project, fix bugs, add tests, and summarize)...';
+          : 'Describe your task for CEO T3... (Enter to launch, Shift+Enter for newline)';
       }
       if (submitBtn) submitBtn.textContent = (collab.activeSession && !collab.composerNewMode) ? 'Send' : 'Launch Team';
     } else {
       const aid = collab.channel.slice('agent:'.length);
       if (header) header.textContent = `@${aid} — ${agentLabel(aid)}`;
       if (sub) sub.textContent = `Direct individual conversation with ${agentLabel(aid)} (shared second brain active)`;
-      if (backBtn) backBtn.style.display = '';
+      if (backBtn) backBtn.hidden = false;
       if (composerInput) composerInput.placeholder = `Send a direct instruction or question to ${agentLabel(aid)}...`;
       if (submitBtn) submitBtn.textContent = `Send to ${agentLabel(aid)}`;
     }
@@ -375,8 +402,8 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
             <span class="chat-kind-tag kind-tag-${esc(kind)}">${esc(kindLabel)}</span>
             <span class="chat-msg-time">${esc(fmtClock(m.created_at))}</span>
           </div>
-          <div class="chat-msg-content">${esc(m.content)}</div>
-          ${chips.length ? `<div class="chat-msg-meta">${chips.join('')}</div>` : ''}
+          <div class="chat-msg-content">${formatRichText(m.content)}</div>
+          ${chips.length ? `<div class="chat-msg-foot">${chips.join('')}</div>` : ''}
         </div>
       </div>
     `;
@@ -387,13 +414,13 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     if (!el) return;
     const busyAgents = (getState().agents || []).filter(a => a.status === 'busy');
     if (!busyAgents.length) {
-      el.style.display = 'none';
+      el.hidden = true;
       el.innerHTML = '';
       return;
     }
-    el.style.display = 'flex';
+    el.hidden = false;
     el.innerHTML = `
-      <span class="live-pulse-dot"></span>
+      <span class="dot dot-busy"></span>
       <span class="live-banner-text">
         <strong>${busyAgents.map(a => esc(a.name)).join(', ')}</strong> working live
         ${(() => {
@@ -810,29 +837,48 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
 
     $('collabPauseBtn')?.addEventListener('click', async () => {
       if (!collab.activeSessionId) return;
-      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/pause`, { method: 'POST', body: '{}' });
+      try {
+        await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/pause`, { method: 'POST', body: '{}' });
+        notify('Session paused.', 'info');
+      } catch (err) { reportErr(err); }
     });
 
     $('collabResumeBtn')?.addEventListener('click', async () => {
       if (!collab.activeSessionId) return;
-      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/resume`, { method: 'POST', body: '{}' });
+      try {
+        await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/resume`, { method: 'POST', body: '{}' });
+        notify('Session resumed.', 'ok');
+      } catch (err) { reportErr(err); }
     });
 
     $('collabStopBtn')?.addEventListener('click', async () => {
       if (!collab.activeSessionId) return;
-      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/stop`, { method: 'POST', body: JSON.stringify({ reason: 'Stopped by user from Live Chat' }) });
+      try {
+        await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/stop`, { method: 'POST', body: JSON.stringify({ reason: 'Stopped by user from Live Workspace' }) });
+        notify('Stop requested for active session.', 'warn');
+      } catch (err) { reportErr(err); }
     });
 
     $('collabApproveBtn')?.addEventListener('click', async () => {
       if (!collab.activeSessionId) return;
-      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/approve`, { method: 'POST', body: '{}' });
+      try {
+        await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/approve`, { method: 'POST', body: '{}' });
+        notify('Session approved and running.', 'ok');
+      } catch (err) { reportErr(err); }
     });
 
     $('collabRedirectToggleBtn')?.addEventListener('click', () => {
       const bar = $('collabRedirectBar');
       if (!bar) return;
-      bar.style.display = bar.style.display === 'none' || !bar.style.display ? 'flex' : 'none';
-      if (bar.style.display === 'flex') $('collabRedirectInput')?.focus();
+      bar.hidden = !bar.hidden;
+      if (!bar.hidden) $('collabRedirectInput')?.focus();
+    });
+
+    $('collabOptionsToggle')?.addEventListener('click', (e) => {
+      const extra = $('collabExtraOptions');
+      if (!extra) return;
+      extra.hidden = !extra.hidden;
+      e.currentTarget.setAttribute('aria-expanded', String(!extra.hidden));
     });
 
     $('collabRedirectForm')?.addEventListener('submit', async (e) => {
@@ -841,19 +887,25 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       const instruction = $('collabRedirectInput').value.trim();
       if (!instruction) return;
       const targetAgentId = $('collabRedirectTarget').value || null;
-      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/redirect`, {
-        method: 'POST',
-        body: JSON.stringify({ instruction, targetAgentId }),
-      });
-      $('collabRedirectInput').value = '';
-      $('collabRedirectBar').style.display = 'none';
+      try {
+        await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/redirect`, {
+          method: 'POST',
+          body: JSON.stringify({ instruction, targetAgentId }),
+        });
+        $('collabRedirectInput').value = '';
+        $('collabRedirectBar').hidden = true;
+        notify('Redirect instruction applied.', 'ok');
+      } catch (err) { reportErr(err); }
     });
 
     $('collabQuickCloneBtn')?.addEventListener('click', async () => {
-      const originals = (getState().agents || []).filter(a => a.type === 'original' && a.status !== 'offline');
-      const parent = originals[0]?.id || 'codex';
-      await api('/api/clones', { method: 'POST', body: JSON.stringify({ parentId: parent }) });
-      onGlobalRefresh?.({ event: 'agent:update' });
+      try {
+        const originals = (getState().agents || []).filter(a => a.type === 'original' && a.status !== 'offline');
+        const parent = originals[0]?.id || 'codex';
+        const c = await api('/api/clones', { method: 'POST', body: JSON.stringify({ parentId: parent }) });
+        notify(`Spawned shadow clone ${c.name}.`, 'ok');
+        onGlobalRefresh?.({ event: 'agent:update' });
+      } catch (err) { reportErr(err); }
     });
 
     $('collabTerminalAgentFilter')?.addEventListener('change', (e) => {
@@ -870,13 +922,16 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       const title = $('collabQuickBrainTitle').value.trim();
       const content = $('collabQuickBrainContent').value.trim();
       if (!title || !content) return;
-      await api('/api/memories', {
-        method: 'POST',
-        body: JSON.stringify({ title, content, category: 'decisions', tags: ['live-chat'] }),
-      });
-      $('collabQuickBrainTitle').value = '';
-      $('collabQuickBrainContent').value = '';
-      renderSessionBrain();
+      try {
+        await api('/api/memories', {
+          method: 'POST',
+          body: JSON.stringify({ title, content, category: 'decisions', tags: ['live-chat'] }),
+        });
+        $('collabQuickBrainTitle').value = '';
+        $('collabQuickBrainContent').value = '';
+        notify('Saved to Shared Brain.', 'ok');
+        renderSessionBrain();
+      } catch (err) { reportErr(err); }
     });
 
     // Main composer submit
@@ -890,18 +945,21 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       if (submitBtn) submitBtn.disabled = true;
       try {
         if (!collab.activeSession || collab.composerNewMode) {
-          const mode = $('collabModeSelect')?.value || 'collaborative';
-          const cloneCount = Number($('collabCloneCount')?.value || 0);
+          const isDirectChannel = collab.channel.startsWith('agent:');
+          const directAgentId = isDirectChannel ? collab.channel.slice('agent:'.length) : null;
+          const mode = directAgentId ? 'single' : ($('collabModeSelect')?.value || 'collaborative');
+          const cloneCount = directAgentId ? 0 : Number($('collabCloneCount')?.value || 0);
           const requireApproval = !!$('collabRequireApproval')?.checked;
           const workspace = $('collabWorkspaceInput')?.value.trim() || undefined;
-          const agentIds = [...document.querySelectorAll('input[name="collabAgent"]:checked')].map(i => i.value);
+          const checkedAgents = [...document.querySelectorAll('input[name="collabAgent"]:checked')].map(i => i.value);
+          const agentIds = directAgentId ? [directAgentId] : (checkedAgents.length ? checkedAgents : undefined);
 
           const res = await api('/api/sessions', {
             method: 'POST',
             body: JSON.stringify({
               objective: text,
               mode,
-              agentIds: agentIds.length ? agentIds : undefined,
+              agentIds,
               cloneCount,
               requireApproval,
               workspace,
@@ -910,12 +968,13 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
           });
           input.value = '';
           collab.composerNewMode = false;
-          collab.channel = 'team';
+          collab.channel = directAgentId ? `agent:${directAgentId}` : 'team';
           if (res?.session?.id) {
             collab.activeSessionId = res.session.id;
             await loadSessions(false);
             await loadActiveSession(res.session.id);
           }
+          notify('Mission launched.', 'ok');
         } else {
           await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/messages`, {
             method: 'POST',
@@ -927,7 +986,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
           input.value = '';
         }
       } catch (err) {
-        alert(err.message || String(err));
+        reportErr(err);
       } finally {
         if (submitBtn) submitBtn.disabled = false;
       }
@@ -955,7 +1014,10 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       const stopAg = e.target.closest('[data-collab-stop-agent]');
       if (stopAg) {
         e.stopPropagation();
-        await api(`/api/agents/${encodeURIComponent(stopAg.dataset.collabStopAgent)}/stop`, { method: 'POST', body: '{}' });
+        try {
+          await api(`/api/agents/${encodeURIComponent(stopAg.dataset.collabStopAgent)}/stop`, { method: 'POST', body: '{}' });
+          notify(`Stopped ${stopAg.dataset.collabStopAgent}.`, 'warn');
+        } catch (err) { reportErr(err); }
         return;
       }
 

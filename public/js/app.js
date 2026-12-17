@@ -35,17 +35,22 @@ function setView(view) {
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('active', v.id === `view-${view}`));
   const titles = {
     dashboard: ['OVERVIEW', 'Dashboard'],
+    collab: ['LIVE TEAM', 'Live Workspace'],
     agents: ['FLEET', 'Agent Fleet'],
     clones: ['PARALLELISM', 'Shadow Clones'],
-    ceo: ['CENTRAL WORKSPACE', 'Mission Composer'],
+    ceo: ['COMPOSER', 'Mission Composer'],
     brain: ['KNOWLEDGE', 'Shared Brain'],
-    comms: ['BUS', 'Communications'],
+    comms: ['BUS', 'Message Bus'],
     tasks: ['EXECUTION', 'Tasks'],
     settings: ['SYSTEM', 'Settings'],
   };
   const [kicker, title] = titles[view] || ['', 'T3'];
   $('pageKicker').textContent = kicker;
   $('pageTitle').textContent = title;
+  const fab = $('chatFab');
+  if (fab) fab.hidden = (view === 'collab');
+  collabCtrl.setOpen(view === 'collab');
+  if (view === 'ceo') renderLatestTask();
   if (view === 'brain') loadMemories();
   if (view === 'comms') loadMessages();
   if (view === 'tasks') loadTasks();
@@ -141,7 +146,7 @@ function agentCard(agent, { showControls = false } = {}) {
     </div>
     <div class="agent-caps">${(agent.capabilities||[]).map(c => `<span class="cap">${esc(c)}</span>`).join('')}</div>
     ${pingRow}
-    <div class="meta-item" style="margin-top:10px"><div class="meta-k">Detected Path</div><div class="meta-v">${esc(detectedPath)}</div></div>
+    <div class="agent-path" title="${esc(detectedPath)}">${esc(detectedPath)}</div>
     ${actions}
   </div>`;
 }
@@ -180,12 +185,13 @@ function renderWorkspaceAgents() {
         ${badgeForStatus(a.status)}
       </div>`).join('') || '<div class="empty">No agents.</div>';
   }
-  // target agent selector cards
+  // target agent selector cards (preserve user's checked selections across refreshes!)
   const grid = $('objectiveAgents');
   if (grid) {
+    const prevChecked = new Set([...grid.querySelectorAll('input[name="objectiveAgent"]:checked')].map(i => i.value));
     grid.innerHTML = originals.map(a => `
       <label class="agent-select ${a.status === 'offline' ? 'is-offline' : ''}">
-        <input type="checkbox" name="objectiveAgent" value="${esc(a.id)}">
+        <input type="checkbox" name="objectiveAgent" value="${esc(a.id)}" ${prevChecked.has(a.id) ? 'checked' : ''}>
         <span class="agent-select-body">
           <span class="agent-select-top">${agentIcon(a)}<span class="agent-select-name">${esc(a.name)}</span></span>
           <span class="agent-select-meta">${esc(a.status)} · ${esc((a.capabilities||[]).slice(0,3).join(', ') || 'agent')}</span>
@@ -236,7 +242,7 @@ async function loadTasks() {
   state.tasks = tasks;
   renderTasks();
   if (tasks.length && !state.latestTaskId) state.latestTaskId = tasks[0].id;
-  renderLatestTask();
+  if (state.view === 'ceo') renderLatestTask();
   const sel = $('commsTaskFilter');
   const current = sel.value;
   sel.innerHTML = `<option value="">All tasks</option>` + tasks.map(t => `<option value="${esc(t.id)}">${esc(short(t.objective, 60))} (${esc(t.status)})</option>`).join('');
@@ -506,14 +512,14 @@ function scheduleBackgroundRefresh() {
 }
 
 function renderChatIndicators({ unread = 0, busy = false } = {}) {
+  const label = unread > 99 ? '99+' : String(unread);
   const badge = $('chatFabBadge');
-  if (badge) {
-    badge.hidden = !unread;
-    badge.textContent = unread > 99 ? '99+' : String(unread);
-  }
+  if (badge) { badge.hidden = !unread; badge.textContent = label; }
+  const navBadge = $('navCollabBadge');
+  if (navBadge) { navBadge.hidden = !unread; navBadge.textContent = label; }
   const live = $('chatFabLive'); if (live) live.hidden = !busy;
   const fab = $('chatFab');
-  if (fab) fab.setAttribute('aria-label', `Open T3 live chat${unread ? ` (${unread} unread)` : ''}${busy ? ', agents working' : ''}`);
+  if (fab) fab.setAttribute('aria-label', `Open Live Workspace${unread ? ` (${unread} unread)` : ''}${busy ? ', agents working' : ''}`);
 }
 
 const collabCtrl = createCollabController({
@@ -521,49 +527,25 @@ const collabCtrl = createCollabController({
   getState: () => state,
   onGlobalRefresh: () => scheduleBackgroundRefresh(),
   onIndicators: renderChatIndicators,
+  onError: showErr,
+  onToast: toast,
 });
 
-function isChatOpen() { return !$('view-collab')?.hidden; }
-
 function openChat({ newMission = false } = {}) {
-  const dock = $('view-collab'); if (!dock) return;
-  dock.hidden = false;
-  document.body.classList.add('chat-open');
-  $('chatFab')?.setAttribute('aria-expanded', 'true');
   if (newMission) {
     collabCtrl.state.composerNewMode = true;
     collabCtrl.state.channel = 'team';
   }
-  collabCtrl.setOpen(true);
-  localStorage.setItem('t3_chat_open', '1');
+  setView('collab');
   setTimeout(() => $('collabComposerInput')?.focus(), 0);
 }
 
-function closeChat() {
-  const dock = $('view-collab'); if (!dock) return;
-  dock.hidden = true;
-  document.body.classList.remove('chat-open');
-  $('chatFab')?.setAttribute('aria-expanded', 'false');
-  collabCtrl.setOpen(false);
-  localStorage.setItem('t3_chat_open', '0');
-  $('chatFab')?.focus();
-}
-
 function bindChatDock() {
-  $('chatFab')?.addEventListener('click', () => (isChatOpen() ? closeChat() : openChat()));
-  $('chatDockClose')?.addEventListener('click', closeChat);
-  $('chatDockExpand')?.addEventListener('click', () => {
-    const dock = $('view-collab');
-    const expanded = dock.classList.toggle('is-expanded');
-    $('chatDockExpand').setAttribute('aria-label', expanded ? 'Restore chat size' : 'Expand chat');
-    $('chatDockExpand').innerHTML = expanded ? '&#x2921;' : '&#x2922;';
-  });
+  $('chatFab')?.addEventListener('click', () => openChat());
+  $('openLiveFromDashBtn')?.addEventListener('click', () => openChat());
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Escape' || !isChatOpen()) return;
-    if ($('modal')?.classList.contains('show')) return; // let Esc close the modal first
-    closeChat();
+    if (e.key === 'Escape' && $('modal')?.classList.contains('show')) hideModal();
   });
-  if (localStorage.getItem('t3_chat_open') === '1') openChat();
 }
 
 // SSE is only a fallback: with both streams open every event would be delivered twice.
@@ -615,7 +597,7 @@ function bindUI() {
   $('refreshAgentsDashBtn')?.addEventListener('click', (e) => refreshAgentsWithSpinner(e.currentTarget));
   $('testAllAgentsBtn')?.addEventListener('click', (e) => testAllAgents(e.currentTarget));
   $('testAllAgentsDashBtn')?.addEventListener('click', (e) => testAllAgents(e.currentTarget));
-  $('topbarWorkspacePath')?.addEventListener('click', () => setView('ceo'));
+  $('topbarWorkspaceBtn')?.addEventListener('click', () => setView('ceo'));
   $('objectiveText')?.addEventListener('keydown', (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
       e.preventDefault();

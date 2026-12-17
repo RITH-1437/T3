@@ -3,11 +3,11 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>T3 - AI Command Center</title>
+  <title>T3 — AI Agent Command Center</title>
   <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;700&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/css/styles.css" />
 </head>
 <body>
@@ -16,366 +16,177 @@
       <div class="brand">
         <div class="brand-mark">T3</div>
         <div class="brand-text">
-          <div class="brand-name">T3 Command Center</div>
-          <div class="brand-tag">One CEO. Multiple Minds. One Shared Brain.</div>
+          <div class="brand-name">T3 Command</div>
+          <div class="brand-tag">Multi-Agent OS</div>
         </div>
       </div>
 
-      <nav class="nav" id="nav">
-        <button class="nav-item" data-view="ceo"><span class="nav-icon">&#9650;</span><span>Mission Composer</span></button>
-        <button class="nav-item active" data-view="dashboard"><span class="nav-icon">&#8962;</span><span>Dashboard</span></button>
-        <button class="nav-item" data-view="agents"><span class="nav-icon">&#9673;</span><span>Agent Fleet</span></button>
-        <button class="nav-item" data-view="clones"><span class="nav-icon">&#9677;</span><span>Shadow Clones</span></button>
-        <button class="nav-item" data-view="tasks"><span class="nav-icon">&#9776;</span><span>Tasks</span></button>
-        <button class="nav-item" data-view="comms"><span class="nav-icon">&#8644;</span><span>Communications</span></button>
-        <button class="nav-item" data-view="brain"><span class="nav-icon">&#9672;</span><span>Shared Brain</span></button>
-        <button class="nav-item" data-view="settings"><span class="nav-icon">&#9881;</span><span>Settings</span></button>
+      <nav class="nav" id="nav" aria-label="Primary navigation">
+        <div class="nav-group-label">WORKSPACE</div>
+        <button type="button" class="nav-item active" data-view="dashboard">
+          <span class="nav-icon" aria-hidden="true">&#9638;</span>
+          <span>Dashboard</span>
+        </button>
+        <button type="button" class="nav-item" data-view="collab">
+          <span class="nav-icon" aria-hidden="true">&#9670;</span>
+          <span>Live Workspace</span>
+          <span class="nav-pill" id="navCollabBadge" hidden>0</span>
+        </button>
+        <button type="button" class="nav-item" data-view="ceo">
+          <span class="nav-icon" aria-hidden="true">&#9654;</span>
+          <span>Mission Composer</span>
+        </button>
+        <button type="button" class="nav-item" data-view="tasks">
+          <span class="nav-icon" aria-hidden="true">&#9776;</span>
+          <span>Tasks</span>
+        </button>
+
+        <div class="nav-group-label">FLEET &amp; MEMORY</div>
+        <button type="button" class="nav-item" data-view="agents">
+          <span class="nav-icon" aria-hidden="true">&#9673;</span>
+          <span>Agent Fleet</span>
+        </button>
+        <button type="button" class="nav-item" data-view="clones">
+          <span class="nav-icon" aria-hidden="true">&#9677;</span>
+          <span>Shadow Clones</span>
+        </button>
+        <button type="button" class="nav-item" data-view="comms">
+          <span class="nav-icon" aria-hidden="true">&#8644;</span>
+          <span>Message Bus</span>
+        </button>
+        <button type="button" class="nav-item" data-view="brain">
+          <span class="nav-icon" aria-hidden="true">&#9672;</span>
+          <span>Shared Brain</span>
+        </button>
+
+        <div class="nav-group-label">SYSTEM</div>
+        <button type="button" class="nav-item" data-view="settings">
+          <span class="nav-icon" aria-hidden="true">&#9881;</span>
+          <span>Settings</span>
+        </button>
       </nav>
 
       <div class="sidebar-foot">
-        <div class="sidebar-foot-label">SYSTEM</div>
         <div class="status-pill" id="serverStatus"><span class="dot dot-muted"></span><span>Connecting...</span></div>
         <div class="sidebar-meta" id="sidebarMeta">Local-first orchestration</div>
       </div>
     </aside>
 
-    <main class="main">
+    <main class="main" id="mainArea">
       <header class="topbar">
-        <div>
-          <div class="page-kicker" id="pageKicker">OVERVIEW</div>
-          <h1 class="page-title" id="pageTitle">Dashboard</h1>
-          <div class="topbar-sub">Project: <span id="topbarWorkspacePath" class="topbar-path">-</span></div>
+        <div class="topbar-left">
+          <div class="topbar-heading">
+            <span class="page-kicker" id="pageKicker">OVERVIEW</span>
+            <h1 class="page-title" id="pageTitle">Dashboard</h1>
+          </div>
+          <button type="button" class="workspace-chip" id="topbarWorkspaceBtn" title="Click to change workspace">
+            <span class="workspace-chip-dot"></span>
+            <span id="topbarWorkspacePath" class="topbar-path">-</span>
+          </button>
         </div>
         <div class="topbar-actions">
-          <button class="btn btn-ghost" id="refreshBtn">Refresh</button>
-          <button class="btn btn-primary" id="newObjectiveBtn">New Team Mission</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="refreshBtn">Refresh</button>
+          <button type="button" class="btn btn-primary btn-sm" id="newObjectiveBtn">+ New Mission</button>
         </div>
       </header>
 
-      <section class="view" id="view-ceo">
-        <div class="workspace-banner">
-          <div class="workspace-banner-left">
-            <div class="workspace-banner-label">ACTIVE PROJECT WORKSPACE</div>
-            <div class="workspace-banner-path" id="activeWorkspaceBanner">-</div>
-            <div class="workspace-banner-note">Agents run in this folder. Set it once here (or in Settings) and T3 coordinates all selected agents in one place.</div>
-          </div>
-          <div class="workspace-banner-right" id="workspaceAgentSummary"></div>
-        </div>
-
-        <div class="grid-2-1">
-          <div class="panel panel-primary">
-            <div class="panel-head">
-              <div>
-                <div class="panel-title">Mission Composer</div>
-                <div class="panel-sub">One place to direct multiple agents. T3 plans, delegates, runs, and consolidates.</div>
-              </div>
-              <div class="badge badge-live">T3 READY</div>
-            </div>
-            <form id="objectiveForm" class="form">
-              <label class="field">
-                <span>Project path (where agents work)</span>
-                <div class="input-row">
-                  <input id="objectiveWorkspace" class="input" placeholder="e.g. D:\projects\my-app  (leave empty for default)" />
-                  <button type="button" class="btn btn-ghost btn-sm" id="useDefaultWorkspaceBtn">Use default</button>
-                </div>
-                <div class="recent-paths" id="recentWorkspacePaths"></div>
-              </label>
-
-              <label class="field">
-                <span>What do you want the agents to do?</span>
-                <textarea id="objectiveText" rows="5" placeholder="Example: Review this repo, fix the failing tests, and summarize what changed."></textarea>
-              </label>
-
-              <div class="template-row">
-                <button type="button" class="template-chip" data-template="Review this project, identify bugs/risks, and propose concrete fixes.">Review project</button>
-                <button type="button" class="template-chip" data-template="Explain this codebase architecture and the key files I should know.">Explain codebase</button>
-                <button type="button" class="template-chip" data-template="Implement the requested feature, run relevant checks, and summarize changes.">Build feature</button>
-                <button type="button" class="template-chip" data-template="Investigate failing tests/errors and fix them with minimal changes.">Fix bugs</button>
-              </div>
-
-              <div class="form-row">
-                <label class="field"><span>Execution mode</span>
-                  <select id="objectiveMode">
-                    <option value="collaborative">Collaborative (Audit → Impl → Review → Test)</option>
-                    <option value="parallel">Parallel (multiple agents at once)</option>
-                    <option value="review">Execute + Review (2 agents)</option>
-                    <option value="single">Single agent (best match)</option>
-                  </select>
-                </label>
-                <label class="field"><span>Shadow clones per selected agent</span><input id="objectiveClones" type="number" min="0" max="10" value="0" /></label>
-              </div>
-
-              <div class="field">
-                <div class="field-head">
-                  <span>Target agents</span>
-                  <div class="field-head-actions">
-                    <button type="button" class="link-btn" id="selectAllAgentsBtn">All</button>
-                    <button type="button" class="link-btn" id="selectAvailableAgentsBtn">Available only</button>
-                    <button type="button" class="link-btn" id="clearAgentsBtn">Clear (auto-select)</button>
-                  </div>
-                </div>
-                <div class="agent-select-grid" id="objectiveAgents"></div>
-                <p class="form-note">Leave empty to let T3 auto-select. Choose multiple agents + Parallel to run them together in the same workspace.</p>
-              </div>
-
-              <label class="field field-inline"><input type="checkbox" id="objectiveApproval" /> <span>Require approval before execution</span></label>
-              <div class="form-actions">
-                <button type="submit" class="btn btn-primary btn-lg">Run Mission with T3</button>
-                <span class="form-note" id="objectiveStatus"></span>
-              </div>
-            </form>
-          </div>
-
-          <div class="panel-stack">
-            <div class="panel">
-              <div class="panel-head"><div><div class="panel-title">Available Agents</div><div class="panel-sub">Real local CLI status</div></div><button class="btn btn-ghost btn-sm" id="refreshAgentsBtn2">Re-detect</button></div>
-              <div class="agent-mini-list" id="workspaceAgentList"></div>
-            </div>
-            <div class="panel">
-              <div class="panel-head"><div><div class="panel-title">Quick start</div><div class="panel-sub">Central multi-agent workflow</div></div></div>
-              <ol class="note-list compact">
-                <li>Set the project path.</li>
-                <li>Write what you need.</li>
-                <li>Pick agents (or leave on auto).</li>
-                <li>Run mission. T3 coordinates and merges results.</li>
-              </ol>
-            </div>
-          </div>
-        </div>
-
-        <div class="grid-2">
-          <div class="panel">
-            <div class="panel-head"><div><div class="panel-title">Latest Mission Result</div><div class="panel-sub">Plan, live status, and consolidated output</div></div></div>
-            <div id="latestTask" class="task-detail"><div class="empty">No missions yet. Use the composer above.</div></div>
-          </div>
-          <div class="panel">
-            <div class="panel-head"><div><div class="panel-title">Live Team Feed</div><div class="panel-sub">T3 and agent messages for the latest work</div></div></div>
-            <div class="activity-list" id="workspaceFeed"><div class="empty">No activity yet.</div></div>
-          </div>
-        </div>
-      </section>
-
+      <!-- DASHBOARD -->
       <section class="view active" id="view-dashboard">
         <div class="stats-grid">
-          <div class="stat-card"><div class="stat-label">Original Agents</div><div class="stat-value" id="statAgents">-</div><div class="stat-sub" id="statAgentsSub">Codex / Claude / AGY</div></div>
-          <div class="stat-card"><div class="stat-label">Shadow Clones</div><div class="stat-value" id="statClones">-</div><div class="stat-sub">Parallel workers</div></div>
-          <div class="stat-card"><div class="stat-label">Tasks</div><div class="stat-value" id="statTasks">-</div><div class="stat-sub" id="statTasksSub">Running: -</div></div>
-          <div class="stat-card"><div class="stat-label">Shared Memories</div><div class="stat-value" id="statMemories">-</div><div class="stat-sub">Persistent second brain</div></div>
-        </div>
-        <div class="grid-2">
-          <div class="panel">
-            <div class="panel-head"><div><div class="panel-title">CEO Status</div><div class="panel-sub">T3 orchestration layer</div></div><div class="badge badge-live">ONLINE</div></div>
-            <div class="ceo-card">
-              <div class="ceo-avatar">T3</div>
-              <div class="ceo-body">
-                <div class="ceo-name">T3 - Central Executive Orchestrator</div>
-                <p class="ceo-desc">Coordinates Codex, Claude Code, and Antigravity in one workspace. Plans work, spawns shadow clones, routes messages, and writes shared memory.</p>
-                <div class="ceo-meta" id="ceoMeta"></div>
-              </div>
-            </div>
+          <div class="stat-card">
+            <div class="stat-label">Original Agents</div>
+            <div class="stat-value" id="statAgents">-</div>
+            <div class="stat-sub" id="statAgentsSub">Codex · Claude · Antigravity</div>
           </div>
-          <div class="panel">
-            <div class="panel-head"><div><div class="panel-title">Recent Activity</div><div class="panel-sub">Messages and orchestration events</div></div></div>
-            <div class="activity-list" id="recentActivity"><div class="empty">No activity yet.</div></div>
+          <div class="stat-card">
+            <div class="stat-label">Shadow Clones</div>
+            <div class="stat-value" id="statClones">-</div>
+            <div class="stat-sub">Isolated parallel workers</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Tasks</div>
+            <div class="stat-value" id="statTasks">-</div>
+            <div class="stat-sub" id="statTasksSub">Running: 0</div>
+          </div>
+          <div class="stat-card">
+            <div class="stat-label">Shared Memories</div>
+            <div class="stat-value" id="statMemories">-</div>
+            <div class="stat-sub">SQLite second brain</div>
           </div>
         </div>
+
         <div class="panel">
           <div class="panel-head">
-            <div><div class="panel-title">Agent Fleet Overview</div><div class="panel-sub">Original agents, real CLI status, and live connectivity</div></div>
+            <div>
+              <div class="panel-title">Agent Fleet</div>
+              <div class="panel-sub">Real local CLI status and live ping diagnostics</div>
+            </div>
             <div class="inline-actions">
-              <button class="btn btn-ghost btn-sm" id="testAllAgentsDashBtn">Test All CLIs</button>
-              <button class="btn btn-ghost btn-sm" id="refreshAgentsDashBtn">Re-detect</button>
+              <button type="button" class="btn btn-primary btn-sm" id="testAllAgentsDashBtn">Test All CLIs</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="refreshAgentsDashBtn">Re-detect</button>
             </div>
           </div>
           <div class="agent-cards" id="dashboardAgents"></div>
         </div>
-      </section>
 
-      <section class="view" id="view-agents">
-        <div class="panel">
-          <div class="panel-head">
-            <div><div class="panel-title">Agent Fleet</div><div class="panel-sub">Real local CLI detection and live ping verification. No simulated connections.</div></div>
-            <div class="inline-actions">
-              <button class="btn btn-primary btn-sm" id="testAllAgentsBtn">Test All CLIs</button>
-              <button class="btn btn-ghost btn-sm" id="refreshAgentsBtn">Re-detect CLIs</button>
-            </div>
-          </div>
-          <div class="agent-cards" id="agentFleet"></div>
-        </div>
-      </section>
-
-      <section class="view" id="view-clones">
         <div class="grid-2">
           <div class="panel">
-            <div class="panel-head"><div><div class="panel-title">Create Shadow Clone</div><div class="panel-sub">A clone is a new independent execution session (not a duplicated model).</div></div></div>
-            <form id="cloneForm" class="form">
-              <label class="field"><span>Parent agent</span><select id="cloneParent"></select></label>
-              <label class="field"><span>Count</span><input id="cloneCount" type="number" min="1" max="10" value="1" /></label>
-              <p class="form-note">Clones inherit parent config/capabilities and share the same second brain. They run as separate task sessions with isolated state.</p>
-              <button class="btn btn-primary" type="submit">Spawn Clone(s)</button>
-            </form>
-          </div>
-          <div class="panel">
-            <div class="panel-head"><div><div class="panel-title">Clone Limits & Policy</div><div class="panel-sub">Safety and concurrency</div></div></div>
-            <div class="kv-list" id="clonePolicy"></div>
-          </div>
-        </div>
-        <div class="panel">
-          <div class="panel-head"><div><div class="panel-title">Active Shadow Clones</div><div class="panel-sub">Independent workers under original agents</div></div></div>
-          <div class="table-wrap"><table class="table" id="cloneTable"><thead><tr><th>Clone</th><th>Parent</th><th>Status</th><th>Capabilities</th><th>Created</th><th>Action</th></tr></thead><tbody id="cloneTableBody"></tbody></table></div>
-        </div>
-      </section>
-
-      <section class="view" id="view-tasks">
-        <div class="panel">
-          <div class="panel-head"><div><div class="panel-title">Task Center</div><div class="panel-sub">Plans, runs, status, and outputs</div></div></div>
-          <div id="tasksList" class="tasks-list"><div class="empty">No tasks yet.</div></div>
-        </div>
-      </section>
-
-      <section class="view" id="view-comms">
-        <div class="panel">
-          <div class="panel-head"><div><div class="panel-title">Communication Center</div><div class="panel-sub">Agent-to-agent and T3 messages (structured bus)</div></div></div>
-          <div class="toolbar">
-            <select id="commsTaskFilter" class="input input-auto"><option value="">All tasks</option></select>
-            <button class="btn btn-ghost btn-sm" id="refreshCommsBtn">Refresh</button>
-          </div>
-          <div id="commsList" class="comms-list"><div class="empty">No messages yet.</div></div>
-        </div>
-      </section>
-
-      <section class="view" id="view-brain">
-        <div class="grid-2-1">
-          <div class="panel">
-            <div class="panel-head"><div><div class="panel-title">Shared Second Brain</div><div class="panel-sub">Persistent knowledge for all agents and clones</div></div>
-              <div class="inline-actions">
-                <button class="btn btn-ghost btn-sm" id="exportMemoryBtn">Export</button>
-                <label class="btn btn-ghost btn-sm file-btn">Import <input type="file" id="importMemoryFile" accept="application/json" hidden></label>
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">CEO Orchestrator</div>
+                <div class="panel-sub">T3 runtime configuration</div>
+              </div>
+              <span class="badge badge-ok">ONLINE</span>
+            </div>
+            <div class="ceo-card">
+              <div class="ceo-avatar">T3</div>
+              <div class="ceo-body">
+                <div class="ceo-name">T3 — Central Executive Orchestrator</div>
+                <p class="ceo-desc">Plans multi-agent missions across Codex, Claude Code, and Antigravity, coordinates parallel git worktrees, routes questions, and persists shared memory.</p>
+                <div class="ceo-meta" id="ceoMeta"></div>
               </div>
             </div>
-            <div class="toolbar">
-              <input id="memorySearch" class="input" placeholder="Search memories (keyword)..." />
-              <select id="memoryCategoryFilter" class="input input-auto">
-                <option value="">All categories</option>
-                <option>global</option><option>projects</option><option>user_preferences</option><option>decisions</option><option>tasks</option><option>research</option><option>agent_discoveries</option><option>codebase_understanding</option><option>lessons_learned</option><option>important_conversations</option><option>execution_summaries</option>
-              </select>
-            </div>
-            <div id="memoryList" class="memory-list"><div class="empty">No memories yet.</div></div>
           </div>
+
           <div class="panel">
-            <div class="panel-head"><div><div class="panel-title">Add / Edit Memory</div><div class="panel-sub">Manual knowledge entry</div></div></div>
-            <form id="memoryForm" class="form">
-              <input type="hidden" id="memoryId" />
-              <label class="field"><span>Title</span><input id="memoryTitle" class="input" required /></label>
-              <label class="field"><span>Category</span>
-                <select id="memoryCategory" class="input">
-                  <option value="global">global</option><option value="projects">projects</option><option value="user_preferences">user_preferences</option><option value="decisions">decisions</option><option value="tasks">tasks</option><option value="research">research</option><option value="agent_discoveries">agent_discoveries</option><option value="codebase_understanding">codebase_understanding</option><option value="lessons_learned">lessons_learned</option><option value="important_conversations">important_conversations</option><option value="execution_summaries">execution_summaries</option>
-                </select>
-              </label>
-              <label class="field"><span>Content</span><textarea id="memoryContent" rows="6" class="input" required></textarea></label>
-              <label class="field"><span>Tags (comma separated)</span><input id="memoryTags" class="input" placeholder="t3, architecture, mvp" /></label>
-              <label class="field"><span>Project (optional)</span><input id="memoryProject" class="input" /></label>
-              <div class="form-actions">
-                <button type="submit" class="btn btn-primary">Save Memory</button>
-                <button type="button" class="btn btn-ghost" id="memoryResetBtn">Clear</button>
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Recent Activity</div>
+                <div class="panel-sub">Latest bus messages and events</div>
               </div>
-              <p class="form-note">Secrets/credentials are rejected by policy.</p>
-            </form>
+              <button type="button" class="btn btn-ghost btn-sm" id="openLiveFromDashBtn">Open Live Workspace</button>
+            </div>
+            <div class="activity-list" id="recentActivity"><div class="empty">No activity yet.</div></div>
           </div>
         </div>
       </section>
 
-      <section class="view" id="view-settings">
-        <div class="grid-2">
-          <div class="panel">
-            <div class="panel-head"><div><div class="panel-title">Runtime Settings</div><div class="panel-sub">Local policy and execution limits</div></div></div>
-            <form id="settingsForm" class="form">
-              <label class="field"><span>Default workspace root</span><input id="settingWorkspaceRoot" class="input" placeholder="D:\projects\my-app" /></label>
-              <label class="field"><span>Max clones per agent</span><input id="settingMaxClones" type="number" min="0" max="20" class="input" /></label>
-              <label class="field"><span>Max parallel tasks</span><input id="settingMaxParallel" type="number" min="1" max="16" class="input" /></label>
-              <label class="field"><span>Task timeout (ms)</span><input id="settingTimeout" type="number" min="10000" step="1000" class="input" /></label>
-              <label class="field field-inline"><input type="checkbox" id="settingApproval" /> <span>Require approval for dangerous objectives/commands</span></label>
-              <label class="field field-inline"><input type="checkbox" id="settingWriteAccess" /> <span>Let implementation steps edit files in the workspace (Claude acceptEdits · Codex workspace-write · Antigravity accept-edits)</span></label>
-              <div class="form-actions"><button class="btn btn-primary" type="submit">Save Settings</button><span class="form-note" id="settingsStatus"></span></div>
-            </form>
-          </div>
-          <div class="panel">
-            <div class="panel-head"><div><div class="panel-title">Environment / Integration</div><div class="panel-sub">Actual local state</div></div></div>
-            <div class="kv-list" id="envInfo"></div>
-            <div class="divider"></div>
-            <div class="panel-title small">Recent Audit Log</div>
-            <div id="auditList" class="audit-list"></div>
-          </div>
-        </div>
-      </section>
-    </main>
-  </div>
-
-
-  <!-- Live chat: floating bot launcher + docked multi-agent chat workspace -->
-  <button type="button" class="chat-fab" id="chatFab" aria-label="Open T3 live chat" aria-expanded="false" aria-controls="view-collab" title="T3 Live Chat">
-    <span class="chat-fab-icon"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-            <line x1="16" y1="3.5" x2="16" y2="8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="16" cy="3.5" r="2" fill="currentColor"/>
-            <rect x="5" y="8" width="22" height="17" rx="6" fill="currentColor"/>
-            <circle cx="11.5" cy="16" r="2.4" class="bot-eye"/>
-            <circle cx="20.5" cy="16" r="2.4" class="bot-eye"/>
-            <rect x="12" y="20.5" width="8" height="1.8" rx=".9" class="bot-eye"/>
-            <rect x="2" y="13" width="3" height="6" rx="1.5" fill="currentColor"/>
-            <rect x="27" y="13" width="3" height="6" rx="1.5" fill="currentColor"/>
-          </svg></span>
-    <span class="chat-fab-live" id="chatFabLive" hidden></span>
-    <span class="chat-fab-badge" id="chatFabBadge" hidden>0</span>
-  </button>
-
-  <section class="chat-dock" id="view-collab" role="dialog" aria-modal="false" aria-labelledby="chatDockTitle" hidden>
-    <header class="chat-dock-head">
-      <div class="chat-dock-brand">
-        <span class="chat-dock-bot"><svg viewBox="0 0 32 32" aria-hidden="true" focusable="false">
-            <line x1="16" y1="3.5" x2="16" y2="8" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-            <circle cx="16" cy="3.5" r="2" fill="currentColor"/>
-            <rect x="5" y="8" width="22" height="17" rx="6" fill="currentColor"/>
-            <circle cx="11.5" cy="16" r="2.4" class="bot-eye"/>
-            <circle cx="20.5" cy="16" r="2.4" class="bot-eye"/>
-            <rect x="12" y="20.5" width="8" height="1.8" rx=".9" class="bot-eye"/>
-            <rect x="2" y="13" width="3" height="6" rx="1.5" fill="currentColor"/>
-            <rect x="27" y="13" width="3" height="6" rx="1.5" fill="currentColor"/>
-          </svg></span>
-        <div>
-          <div class="chat-dock-title" id="chatDockTitle">T3 Live Chat</div>
-          <div class="chat-dock-sub">CEO T3 + your agent team, live</div>
-        </div>
-      </div>
-      <div class="chat-dock-actions">
-        <button type="button" class="chat-dock-btn" id="chatDockExpand" aria-label="Expand chat" title="Expand">&#x2922;</button>
-        <button type="button" class="chat-dock-btn" id="chatDockClose" aria-label="Close chat" title="Close (Esc)">&#x2715;</button>
-      </div>
-    </header>
-    <div class="chat-dock-body">
+      <!-- LIVE MULTI-AGENT WORKSPACE (Full-screen 3-column workbench) -->
+      <section class="view view-collab" id="view-collab">
         <div class="collab-topbar">
           <div class="collab-topbar-left">
-            <select id="collabSessionSelect" class="input collab-session-select"></select>
+            <select id="collabSessionSelect" class="input collab-session-select" aria-label="Select session"></select>
             <button type="button" class="btn btn-ghost btn-sm" id="collabNewSessionBtn">+ New</button>
-            <div id="collabSessionStatus"><span class="badge badge-live">READY</span></div>
+            <div id="collabSessionStatus"><span class="badge badge-ok">READY</span></div>
             <div class="collab-progress-wrap">
               <div class="collab-progress-meta">
                 <span id="collabProgressText">Submit a task to start</span>
                 <span class="collab-ws-chip" title="Active Workspace" id="collabWorkspaceDisplay">-</span>
               </div>
-              <div class="collab-progress-bar"><div class="collab-progress-fill" id="collabProgressFill" style="width:0%"></div></div>
+              <div class="collab-progress-bar"><div class="collab-progress-fill" id="collabProgressFill"></div></div>
             </div>
           </div>
           <div class="collab-controls">
-            <button type="button" class="btn btn-primary btn-sm" id="collabApproveBtn" style="display:none">Approve &amp; Run</button>
-            <button type="button" class="btn btn-ghost btn-sm" id="collabPauseBtn" style="display:none">Pause</button>
-            <button type="button" class="btn btn-primary btn-sm" id="collabResumeBtn" style="display:none">Resume</button>
+            <button type="button" class="btn btn-primary btn-sm" id="collabApproveBtn" hidden>Approve &amp; Run</button>
+            <button type="button" class="btn btn-ghost btn-sm" id="collabPauseBtn" hidden>Pause</button>
+            <button type="button" class="btn btn-primary btn-sm" id="collabResumeBtn" hidden>Resume</button>
             <button type="button" class="btn btn-ghost btn-sm" id="collabRedirectToggleBtn" disabled>Redirect</button>
-            <button type="button" class="btn btn-ghost btn-sm btn-danger" id="collabStopBtn" disabled>Stop All</button>
+            <button type="button" class="btn btn-ghost btn-sm btn-danger" id="collabStopBtn" disabled>Stop</button>
             <button type="button" class="btn btn-ghost btn-sm" id="collabQuickCloneBtn">+ Clone</button>
           </div>
         </div>
 
-        <div class="collab-redirect-bar" id="collabRedirectBar" style="display:none">
+        <div class="collab-redirect-bar" id="collabRedirectBar" hidden>
           <form id="collabRedirectForm" class="redirect-form">
             <select id="collabRedirectTarget" class="input input-auto"></select>
             <input id="collabRedirectInput" class="input" placeholder="Send a live redirect instruction to CEO T3 or a specific agent..." />
@@ -390,23 +201,23 @@
               <div id="collabTeamRoster" class="channel-list"></div>
             </div>
             <div class="rail-section rail-history">
-              <div class="rail-head"><span>TASK HISTORY</span></div>
+              <div class="rail-head"><span>SESSIONS</span></div>
               <div id="collabHistoryList" class="history-list"></div>
             </div>
           </aside>
 
           <section class="collab-chat-col">
             <div class="chat-head">
-              <div>
+              <div class="chat-head-left">
                 <div class="chat-head-title" id="collabChannelTitle"># Team Chat</div>
                 <div class="chat-head-sub" id="collabChannelSub">Submit a task to CEO T3 to launch real-time multi-agent collaboration.</div>
               </div>
               <div class="chat-head-actions">
-                <button type="button" class="btn btn-ghost btn-sm" id="collabBackTeamBtn" style="display:none">Back to #Team</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="collabBackTeamBtn" hidden>&#8592; #Team</button>
                 <div class="filter-pills">
                   <button type="button" class="filter-pill active" data-collab-filter="all">All</button>
                   <button type="button" class="filter-pill" data-collab-filter="plans">Plans</button>
-                  <button type="button" class="filter-pill" data-collab-filter="qa">Q&amp;A / Review</button>
+                  <button type="button" class="filter-pill" data-collab-filter="qa">Q&amp;A</button>
                   <button type="button" class="filter-pill" data-collab-filter="findings">Findings</button>
                 </div>
               </div>
@@ -414,17 +225,26 @@
 
             <div class="chat-stream" id="collabMessages"></div>
 
-            <div class="live-banner" id="collabLiveBanner" style="display:none"></div>
+            <div class="live-banner" id="collabLiveBanner" hidden></div>
 
             <form class="chat-composer" id="collabComposerForm">
-              <div class="composer-options">
-                <select id="collabModeSelect" class="input-mini" title="Execution strategy">
-                  <option value="collaborative">Auto Collaborative (Audit → Impl → Review → Test)</option>
-                  <option value="parallel">Parallel Execution</option>
-                  <option value="review">Execute + Cross-Review</option>
-                  <option value="single">Single Agent</option>
-                </select>
-                <div class="agent-chips" id="collabAgentChips"></div>
+              <div class="composer-row">
+                <textarea id="collabComposerInput" rows="2" placeholder="Describe your task for CEO T3... (Enter to send, Shift+Enter for newline)"></textarea>
+                <button type="submit" class="btn btn-primary composer-send" id="collabComposerSubmit">Launch Team</button>
+              </div>
+              <div class="composer-bar">
+                <div class="composer-bar-left">
+                  <select id="collabModeSelect" class="input-mini" title="Execution strategy">
+                    <option value="collaborative">Collaborative (Audit → Impl → Review)</option>
+                    <option value="parallel">Parallel</option>
+                    <option value="review">Execute + Review</option>
+                    <option value="single">Single Agent</option>
+                  </select>
+                  <div class="agent-chips" id="collabAgentChips"></div>
+                </div>
+                <button type="button" class="btn btn-ghost btn-xs" id="collabOptionsToggle" aria-expanded="false">Options &#9662;</button>
+              </div>
+              <div class="composer-extra" id="collabExtraOptions" hidden>
                 <label class="mini-opt" title="Shadow clones per selected agent">
                   <span>Clones</span>
                   <input id="collabCloneCount" type="number" min="0" max="5" value="0" class="input-mini num" />
@@ -433,20 +253,16 @@
                   <input type="checkbox" id="collabRequireApproval" />
                   <span>Approval gate</span>
                 </label>
-                <input id="collabWorkspaceInput" class="input-mini ws" placeholder="Workspace path (default)" />
-              </div>
-              <div class="composer-row">
-                <textarea id="collabComposerInput" rows="2" placeholder="Describe your task for CEO T3..."></textarea>
-                <button type="submit" class="btn btn-primary composer-send" id="collabComposerSubmit">Launch Team</button>
+                <input id="collabWorkspaceInput" class="input-mini ws" placeholder="Workspace path (uses default if blank)" />
               </div>
             </form>
           </section>
 
           <aside class="collab-inspector">
             <div class="inspector-tabs">
-              <button type="button" class="inspector-tab active" data-collab-tab="graph">Task Graph</button>
+              <button type="button" class="inspector-tab active" data-collab-tab="graph">Graph</button>
               <button type="button" class="inspector-tab" data-collab-tab="terminal">Terminal</button>
-              <button type="button" class="inspector-tab" data-collab-tab="preview">Diffs &amp; Preview</button>
+              <button type="button" class="inspector-tab" data-collab-tab="preview">Diffs</button>
               <button type="button" class="inspector-tab" data-collab-tab="brain">Brain</button>
             </div>
 
@@ -472,22 +288,324 @@
 
             <div class="inspector-pane" id="collab-pane-brain">
               <form id="collabQuickBrainForm" class="quick-brain-form">
-                <input id="collabQuickBrainTitle" class="input-mini" placeholder="Quick memory title..." />
-                <input id="collabQuickBrainContent" class="input-mini" placeholder="Key constraint, decision, or fact..." />
-                <button type="submit" class="btn btn-ghost btn-sm">+ Store</button>
+                <input id="collabQuickBrainTitle" class="input-mini" placeholder="Memory title..." />
+                <input id="collabQuickBrainContent" class="input-mini" placeholder="Constraint, decision, or fact..." />
+                <button type="submit" class="btn btn-ghost btn-sm">+ Store in Brain</button>
               </form>
               <div id="collabBrainList" class="brain-mini-list"></div>
             </div>
           </aside>
         </div>
+      </section>
+
+      <!-- MISSION COMPOSER -->
+      <section class="view" id="view-ceo">
+        <div class="workspace-banner">
+          <div class="workspace-banner-left">
+            <div class="workspace-banner-label">ACTIVE PROJECT WORKSPACE</div>
+            <div class="workspace-banner-path" id="activeWorkspaceBanner">-</div>
           </div>
-  </section>
+          <div class="workspace-banner-right" id="workspaceAgentSummary"></div>
+        </div>
+
+        <div class="grid-2-1">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Mission Composer</div>
+                <div class="panel-sub">Direct one or more agents with a structured plan. Press Ctrl+Enter to submit.</div>
+              </div>
+              <span class="badge badge-ok">T3 READY</span>
+            </div>
+            <form id="objectiveForm" class="form">
+              <label class="field">
+                <span>Project workspace path</span>
+                <div class="input-row">
+                  <input id="objectiveWorkspace" class="input" placeholder="e.g. D:\projects\my-app (leave empty for default)" />
+                  <button type="button" class="btn btn-ghost btn-sm" id="useDefaultWorkspaceBtn">Use default</button>
+                </div>
+                <div class="recent-paths" id="recentWorkspacePaths"></div>
+              </label>
+
+              <label class="field">
+                <span>Objective</span>
+                <textarea id="objectiveText" rows="5" placeholder="Describe what you want the agents to audit, build, fix, or verify..."></textarea>
+              </label>
+
+              <div class="template-row">
+                <button type="button" class="template-chip" data-template="Review this project, identify bugs/risks, and propose concrete fixes.">Review project</button>
+                <button type="button" class="template-chip" data-template="Explain this codebase architecture and the key files I should know.">Explain codebase</button>
+                <button type="button" class="template-chip" data-template="Implement the requested feature, run relevant checks, and summarize changes.">Build feature</button>
+                <button type="button" class="template-chip" data-template="Investigate failing tests/errors and fix them with minimal changes.">Fix bugs</button>
+              </div>
+
+              <div class="form-row">
+                <label class="field">
+                  <span>Execution mode</span>
+                  <select id="objectiveMode">
+                    <option value="collaborative">Collaborative (Audit → Impl → Review → Test)</option>
+                    <option value="parallel">Parallel (multiple agents at once)</option>
+                    <option value="review">Execute + Review (2 agents)</option>
+                    <option value="single">Single agent (best match)</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Shadow clones per agent</span>
+                  <input id="objectiveClones" type="number" min="0" max="10" value="0" class="input" />
+                </label>
+              </div>
+
+              <div class="field">
+                <div class="field-head">
+                  <span>Target agents</span>
+                  <div class="field-head-actions">
+                    <button type="button" class="link-btn" id="selectAllAgentsBtn">All</button>
+                    <button type="button" class="link-btn" id="selectAvailableAgentsBtn">Available</button>
+                    <button type="button" class="link-btn" id="clearAgentsBtn">Auto-select</button>
+                  </div>
+                </div>
+                <div class="agent-select-grid" id="objectiveAgents"></div>
+              </div>
+
+              <label class="field field-inline">
+                <input type="checkbox" id="objectiveApproval" />
+                <span>Require approval before execution</span>
+              </label>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Run Mission</button>
+                <span class="form-note" id="objectiveStatus"></span>
+              </div>
+            </form>
+          </div>
+
+          <div class="panel-stack">
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title">Available Agents</div>
+                  <div class="panel-sub">Real local CLI status</div>
+                </div>
+                <button type="button" class="btn btn-ghost btn-sm" id="refreshAgentsBtn2">Re-detect</button>
+              </div>
+              <div class="agent-mini-list" id="workspaceAgentList"></div>
+            </div>
+            <div class="panel">
+              <div class="panel-head">
+                <div>
+                  <div class="panel-title">Latest Mission</div>
+                  <div class="panel-sub">Most recent plan &amp; output</div>
+                </div>
+              </div>
+              <div id="latestTask" class="task-detail"><div class="empty">No missions yet.</div></div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- AGENT FLEET -->
+      <section class="view" id="view-agents">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Agent Fleet</div>
+              <div class="panel-sub">Real local CLI detection, live ping tests, and per-agent model overrides</div>
+            </div>
+            <div class="inline-actions">
+              <button type="button" class="btn btn-primary btn-sm" id="testAllAgentsBtn">Test All CLIs</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="refreshAgentsBtn">Re-detect CLIs</button>
+            </div>
+          </div>
+          <div class="agent-cards" id="agentFleet"></div>
+        </div>
+      </section>
+
+      <!-- SHADOW CLONES -->
+      <section class="view" id="view-clones">
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Spawn Shadow Clone</div>
+                <div class="panel-sub">Independent worker session sharing the same CLI adapter and second brain</div>
+              </div>
+            </div>
+            <form id="cloneForm" class="form">
+              <label class="field"><span>Parent agent</span><select id="cloneParent"></select></label>
+              <label class="field"><span>Count</span><input id="cloneCount" type="number" min="1" max="10" value="1" class="input" /></label>
+              <button class="btn btn-primary" type="submit">Spawn Clone(s)</button>
+            </form>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Clone Limits &amp; Isolation</div>
+                <div class="panel-sub">Safety and concurrency policy</div>
+              </div>
+            </div>
+            <div class="kv-list" id="clonePolicy"></div>
+          </div>
+        </div>
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Active Shadow Clones</div>
+              <div class="panel-sub">Parallel workers under original agents</div>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="table" id="cloneTable">
+              <thead><tr><th>Clone</th><th>Parent</th><th>Status</th><th>Capabilities</th><th>Created</th><th>Action</th></tr></thead>
+              <tbody id="cloneTableBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TASKS -->
+      <section class="view" id="view-tasks">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Task Center</div>
+              <div class="panel-sub">Execution plans, status, and consolidated outputs</div>
+            </div>
+          </div>
+          <div id="tasksList" class="tasks-list"><div class="empty">No tasks yet.</div></div>
+        </div>
+      </section>
+
+      <!-- COMMUNICATIONS -->
+      <section class="view" id="view-comms">
+        <div class="panel">
+          <div class="panel-head">
+            <div>
+              <div class="panel-title">Communication Bus</div>
+              <div class="panel-sub">Structured messages between CEO T3, agents, and clones</div>
+            </div>
+          </div>
+          <div class="toolbar">
+            <select id="commsTaskFilter" class="input input-auto"><option value="">All tasks</option></select>
+            <button type="button" class="btn btn-ghost btn-sm" id="refreshCommsBtn">Refresh</button>
+          </div>
+          <div id="commsList" class="comms-list"><div class="empty">No messages yet.</div></div>
+        </div>
+      </section>
+
+      <!-- SHARED BRAIN -->
+      <section class="view" id="view-brain">
+        <div class="grid-2-1">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Shared Second Brain</div>
+                <div class="panel-sub">Persistent SQLite knowledge shared by all agents</div>
+              </div>
+              <div class="inline-actions">
+                <button type="button" class="btn btn-ghost btn-sm" id="exportMemoryBtn">Export</button>
+                <label class="btn btn-ghost btn-sm file-btn">Import <input type="file" id="importMemoryFile" accept="application/json" hidden></label>
+              </div>
+            </div>
+            <div class="toolbar">
+              <input id="memorySearch" class="input" placeholder="Search memories..." />
+              <select id="memoryCategoryFilter" class="input input-auto">
+                <option value="">All categories</option>
+                <option>global</option><option>projects</option><option>user_preferences</option><option>decisions</option><option>tasks</option><option>research</option><option>agent_discoveries</option><option>codebase_understanding</option><option>lessons_learned</option><option>important_conversations</option><option>execution_summaries</option>
+              </select>
+            </div>
+            <div id="memoryList" class="memory-list"><div class="empty">No memories yet.</div></div>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Add / Edit Memory</div>
+                <div class="panel-sub">Manual knowledge entry (secrets blocked by policy)</div>
+              </div>
+            </div>
+            <form id="memoryForm" class="form">
+              <input type="hidden" id="memoryId" />
+              <label class="field"><span>Title</span><input id="memoryTitle" class="input" required /></label>
+              <label class="field">
+                <span>Category</span>
+                <select id="memoryCategory" class="input">
+                  <option value="global">global</option><option value="projects">projects</option><option value="user_preferences">user_preferences</option><option value="decisions">decisions</option><option value="tasks">tasks</option><option value="research">research</option><option value="agent_discoveries">agent_discoveries</option><option value="codebase_understanding">codebase_understanding</option><option value="lessons_learned">lessons_learned</option><option value="important_conversations">important_conversations</option><option value="execution_summaries">execution_summaries</option>
+                </select>
+              </label>
+              <label class="field"><span>Content</span><textarea id="memoryContent" rows="5" class="input" required></textarea></label>
+              <label class="field"><span>Tags (comma separated)</span><input id="memoryTags" class="input" placeholder="architecture, rules, conventions" /></label>
+              <label class="field"><span>Project (optional)</span><input id="memoryProject" class="input" /></label>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save Memory</button>
+                <button type="button" class="btn btn-ghost" id="memoryResetBtn">Clear</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      </section>
+
+      <!-- SETTINGS -->
+      <section class="view" id="view-settings">
+        <div class="grid-2">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Runtime Settings</div>
+                <div class="panel-sub">Execution limits and safety policy</div>
+              </div>
+            </div>
+            <form id="settingsForm" class="form">
+              <label class="field"><span>Default workspace root</span><input id="settingWorkspaceRoot" class="input" placeholder="D:\projects\my-app" /></label>
+              <div class="form-row">
+                <label class="field"><span>Max clones / agent</span><input id="settingMaxClones" type="number" min="0" max="20" class="input" /></label>
+                <label class="field"><span>Max parallel tasks</span><input id="settingMaxParallel" type="number" min="1" max="16" class="input" /></label>
+              </div>
+              <label class="field"><span>Task timeout (ms)</span><input id="settingTimeout" type="number" min="10000" step="1000" class="input" /></label>
+              <label class="field field-inline"><input type="checkbox" id="settingApproval" /> <span>Require approval for dangerous objectives/commands</span></label>
+              <label class="field field-inline"><input type="checkbox" id="settingWriteAccess" /> <span>Allow implementation steps to edit workspace files</span></label>
+              <div class="form-actions">
+                <button class="btn btn-primary" type="submit">Save Settings</button>
+                <span class="form-note" id="settingsStatus"></span>
+              </div>
+            </form>
+          </div>
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Environment &amp; Audit</div>
+                <div class="panel-sub">Actual local runtime state</div>
+              </div>
+            </div>
+            <div class="kv-list" id="envInfo"></div>
+            <div class="divider"></div>
+            <div class="panel-title small">Recent Audit Log</div>
+            <div id="auditList" class="audit-list"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Quick launcher to Live Workspace from any view -->
+  <button type="button" class="chat-fab" id="chatFab" aria-label="Open Live Workspace" title="Open Live Workspace">
+    <span class="chat-fab-icon">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"></path>
+        <circle cx="9" cy="10" r="1" fill="currentColor" stroke="none"></circle>
+        <circle cx="12" cy="10" r="1" fill="currentColor" stroke="none"></circle>
+        <circle cx="15" cy="10" r="1" fill="currentColor" stroke="none"></circle>
+      </svg>
+    </span>
+    <span class="chat-fab-live" id="chatFabLive" hidden></span>
+    <span class="chat-fab-badge" id="chatFabBadge" hidden>0</span>
+  </button>
 
   <div class="toast-stack" id="toastStack" aria-live="polite" aria-atomic="false"></div>
 
   <div class="modal" id="modal" aria-hidden="true">
     <div class="modal-card">
-      <div class="modal-head"><div class="panel-title" id="modalTitle">Details</div><button class="btn btn-ghost btn-sm" id="modalClose">Close</button></div>
+      <div class="modal-head">
+        <div class="panel-title" id="modalTitle">Details</div>
+        <button type="button" class="btn btn-ghost btn-sm" id="modalClose">Close</button>
+      </div>
       <div class="modal-body" id="modalBody"></div>
     </div>
   </div>
