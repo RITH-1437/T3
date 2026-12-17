@@ -23,7 +23,21 @@ function formatRichText(raw) {
 }
 const fmtClock = (iso) => {
   if (!iso) return '';
-  try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); } catch { return ''; }
+  try {
+    const s = String(iso).trim();
+    const norm = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(s) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)
+      ? s.replace(' ', 'T') + 'Z'
+      : s;
+    const d = new Date(norm);
+    if (Number.isNaN(d.getTime())) return '';
+    const tz = localStorage.getItem('t3_timezone') || 'auto';
+    return d.toLocaleTimeString(undefined, {
+      ...(tz && tz !== 'auto' ? { timeZone: tz } : {}),
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+  } catch { return ''; }
 };
 
 async function copyText(text) {

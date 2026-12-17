@@ -647,6 +647,18 @@
                 <label class="field"><span>Task timeout (ms)</span><input id="settingTimeout" type="number" min="10000" step="1000" class="input" /></label>
                 <label class="field"><span>Context auto-rollover (tokens)</span><input id="settingContextLimit" type="number" min="1000" max="2000000" step="1000" class="input" /></label>
               </div>
+              <label class="field">
+                <span>Display timezone (local time)</span>
+                <select id="settingTimezone" class="input">
+                  <option value="auto">Auto (System / Browser Local Time)</option>
+                  <option value="Asia/Phnom_Penh">Asia/Phnom_Penh (UTC+7)</option>
+                  <option value="Asia/Bangkok">Asia/Bangkok (UTC+7)</option>
+                  <option value="Asia/Ho_Chi_Minh">Asia/Ho_Chi_Minh (UTC+7)</option>
+                  <option value="Asia/Singapore">Asia/Singapore (UTC+8)</option>
+                  <option value="Asia/Tokyo">Asia/Tokyo (UTC+9)</option>
+                  <option value="UTC">UTC</option>
+                </select>
+              </label>
               <label class="field field-inline"><input type="checkbox" id="settingApproval" /> <span>Require approval for dangerous objectives/commands</span></label>
               <label class="field field-inline"><input type="checkbox" id="settingWriteAccess" /> <span>Allow implementation steps to edit workspace files</span></label>
               <label class="field field-inline" title="Claude: --permission-mode bypassPermissions · Codex: --sandbox danger-full-access · Antigravity: accept-edits"><input type="checkbox" id="settingFullAccess" /> <span>Full access: agents run any command without asking (no permission prompts, no sandbox)</span></label>

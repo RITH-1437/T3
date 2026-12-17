@@ -20,7 +20,41 @@ const state = {
 
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const fmtTime = (iso) => { if (!iso) return '-'; const d = new Date(iso); return d.toLocaleString(); };
+function parseIsoDate(iso) {
+  if (!iso) return null;
+  const s = String(iso).trim();
+  // SQLite CURRENT_TIMESTAMP lacks a trailing Z; treat bare ISO strings as UTC so local conversion is always exact
+  const normalized = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(s) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(s)
+    ? s.replace(' ', 'T') + 'Z'
+    : s;
+  const d = new Date(normalized);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function getTimeZoneOpt() {
+  const tz = localStorage.getItem('t3_timezone') || 'auto';
+  return tz && tz !== 'auto' ? tz : undefined;
+}
+
+const fmtTime = (iso) => {
+  const d = parseIsoDate(iso);
+  if (!d) return '-';
+  const tz = getTimeZoneOpt();
+  try {
+    return d.toLocaleString(undefined, {
+      ...(tz ? { timeZone: tz } : {}),
+      year: 'numeric', month: 'short', day: '2-digit',
+      hour: '2-digit', minute: '2-digit', second: '2-digit',
+    });
+  } catch {
+    return d.toLocaleString();
+  }
+};
+
+function fmtLocalDateStamp(d = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
 const short = (s, n=160) => { const t = String(s||''); return t.length > n ? t.slice(0,n)+'...' : t; };
 
 async function api(path, opts = {}) {
@@ -567,6 +601,8 @@ async function loadSettingsAndAudit() {
   if ($('settingFullAccess')) $('settingFullAccess').checked = settings.agentFullAccess === true;
   collabCtrl.syncWorkspaceDefault(settings.workspaceRoot || '');
   renderWorkspaceContext();
+  const tzSel = $('settingTimezone');
+  if (tzSel) tzSel.value = localStorage.getItem('t3_timezone') || 'auto';
   renderEnvInfo();
   renderAudits();
 }
@@ -964,7 +1000,7 @@ function bindUI() {
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
-    a.download = `t3-memories-${new Date().toISOString().slice(0,10)}.json`;
+    a.download = `t3-memories-${fmtLocalDateStamp()}.json`;
     a.click();
     URL.revokeObjectURL(a.href);
   });
@@ -1016,6 +1052,12 @@ function bindUI() {
         agentWriteAccess: $('settingWriteAccess') ? $('settingWriteAccess').checked : undefined,
         agentFullAccess: $('settingFullAccess') ? $('settingFullAccess').checked : undefined,
       })});
+      if ($('settingTimezone')) {
+        localStorage.setItem('t3_timezone', $('settingTimezone').value || 'auto');
+        collabCtrl.renderAll();
+        renderTasks();
+        renderMessages();
+      }
       $('settingsStatus').textContent = 'Saved.';
       toast('Runtime settings saved.', 'ok');
       await loadSettingsAndAudit(); await loadStats();
