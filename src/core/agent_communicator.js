@@ -7,13 +7,15 @@ export const CONCISE_REPLY_RULE = [
   '- State only concrete answers, changes made, exact file paths, or verification results.',
 ].join('\n');
 
-/** Strip ANSI noise, excessive blank lines, and empty filler openers from real CLI agent output. */
+/** Strip ANSI noise, Clixad credit footers, excessive blank lines, and empty filler openers from CLI agent output. */
 export function cleanAgentReply(text) {
   if (!text) return '';
   let s = String(text)
     // Strip ANSI escape sequences if any CLI ignored NO_COLOR
     .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\r\n/g, '\n')
+    // Strip Clixad trailing credit/step banner
+    .replace(/\n?\s*\[(?:free|paid)[^\]]*credits[^\]]*step\(s\)\]\s*$/i, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   // Drop purely conversational filler opener lines when real content follows
@@ -122,6 +124,7 @@ export function buildCollaborationPrompt({
   sharedMemories = [],
   archivedContext = [],
   agentSkillsText = '',
+  mcpSummary = '',
   recentMessages = [],
   dependencyOutputs = [],
   humanRedirects = [],
@@ -145,6 +148,11 @@ export function buildCollaborationPrompt({
   if (agentSkillsText) {
     parts.push('');
     parts.push(agentSkillsText);
+  }
+
+  if (mcpSummary) {
+    parts.push('');
+    parts.push(mcpSummary);
   }
 
   if (sharedMemories.length) {

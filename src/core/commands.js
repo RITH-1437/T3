@@ -20,6 +20,7 @@ export const CONTROL_COMMANDS = [
   { name: 'skills', usage: '/skills [codex|claude|agy]', description: 'List active skills assigned to main agents' },
   { name: 'skill', usage: '/skill <name> :: <instructions>', description: 'Create a new skill for all main agents (Codex, Claude, Antigravity)' },
   { name: 'theme', usage: '/theme [obsidian|midnight|carbon|light] [diff <github|high-contrast|colorblind|minimal>]', description: 'Switch UI color theme and diff code palette' },
+  { name: 'mcp', usage: '/mcp [connect <id>]', description: 'List configured MCP servers or connect one to discover tools' },
 ];
 
 export const UI_THEMES = ['obsidian', 'midnight', 'carbon', 'light'];
@@ -446,6 +447,26 @@ export async function executeControlCommand(orchestrator, rawText, { sessionId =
     if (ui) changed.push(`UI theme → \`${ui}\``);
     if (diff) changed.push(`Diff code → \`${diff}\``);
     return reply(true, `Switched ${changed.join(' · ')}.`, { theme: { ui, diff } });
+  }
+
+  if (name === 'mcp') {
+    const mcp = orchestrator.mcpManager;
+    if (!mcp) return reply(false, 'MCP manager is not initialized.');
+    const parts = argsText.split(/\s+/).filter(Boolean);
+    if (parts[0]?.toLowerCase() === 'connect' && parts[1]) {
+      const res = await mcp.connect(parts[1]);
+      if (!res.ok) return reply(false, `MCP \`${parts[1]}\` failed: ${res.error}`);
+      const toolNames = res.tools.slice(0, 8).map(t => `\`${t.name}\``).join(', ');
+      return reply(true, `Connected MCP **${res.server.name}** (${res.tools.length} tool(s), ${res.latencyMs}ms)${toolNames ? `: ${toolNames}` : ''}.`, res);
+    }
+    const list = mcp.list();
+    if (!list.length) return reply(true, 'No MCP servers configured yet. Add one in **Settings → MCP Servers**.', { servers: [] });
+    const lines = ['**MCP Servers**'];
+    for (const s of list) {
+      lines.push(`- **${s.name}** (\`${s.id}\`, ${s.transport}): \`${s.status}\` · ${(s.tools || []).length} tool(s)`);
+    }
+    lines.push('- Run `/mcp connect <id>` to probe and refresh tools.');
+    return reply(true, lines.join('\n'), { servers: list });
   }
 
   return reply(false, `Unknown command \`/${name}\`. Type \`/help\` to see available control commands.`);

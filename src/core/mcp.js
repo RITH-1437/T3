@@ -280,4 +280,15 @@ export class MCPManager {
       : await rpcStdio(cfg, 'tools/call', { name: toolName, arguments: args || {} }, timeoutMs);
     return { ok: true, serverId: id, tool: toolName, result: res };
   }
+
+  formatForPrompt() {
+    const connected = this._loadAll().filter(s => s.enabled && s.status === 'connected' && (s.tools || []).length);
+    if (!connected.length) return '';
+    const lines = ['Connected MCP Servers & Tools:'];
+    for (const s of connected.slice(0, 6)) {
+      const toolNames = s.tools.slice(0, 8).map(t => t.name).join(', ');
+      lines.push(`- ${s.name} (${s.transport}): ${toolNames}${s.tools.length > 8 ? ` (+${s.tools.length - 8} more)` : ''}`);
+    }
+    return lines.join('\n');
+  }
 }

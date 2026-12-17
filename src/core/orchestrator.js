@@ -5,6 +5,7 @@ import { short } from './utils.js';
 import { WorkspaceGuard, snapshotDirectory } from './workspace_guard.js';
 import { parseAgentDirectives, buildCollaborationPrompt, resolveTargetMention, cleanAgentReply, CONCISE_REPLY_RULE } from './agent_communicator.js';
 import { CONTROL_COMMANDS, parseControlCommand, executeControlCommand } from './commands.js';
+import { MCPManager } from './mcp.js';
 import {
   DEFAULT_CONTEXT_TOKEN_LIMIT,
   estimateMessagesTokens,
@@ -33,13 +34,14 @@ function isSimpleQuestion(text) {
 }
 
 export class Orchestrator {
-  constructor({ store, registry, settings, workspaceGuard, archiveStore = null, archiveBaseUrl = null }) {
+  constructor({ store, registry, settings, workspaceGuard, archiveStore = null, archiveBaseUrl = null, mcpManager = null }) {
     this.store = store;
     this.registry = registry;
     this.settings = settings;
     this.workspaceGuard = workspaceGuard || new WorkspaceGuard();
     this.archiveStore = archiveStore;
     this.archiveBaseUrl = archiveBaseUrl;
+    this.mcpManager = mcpManager || new MCPManager(store);
 
     this.activeRuns = new Map(); // runId -> { controller, agentId, taskId, sessionId, child }
     this.sessionControllers = new Map(); // sessionId -> { controller, paused, pauseWaiters: [], redirects: [], followUpCount: 0, runningPromise }
@@ -1642,6 +1644,7 @@ export class Orchestrator {
       agent.parent_id || agent.id,
       `${task.objective || ''} ${step.title || ''} ${step.prompt || ''}`
     ) || '';
+    const mcpSummary = this.mcpManager?.formatForPrompt() || '';
 
     const prompt = sessionId
       ? buildCollaborationPrompt({
@@ -1654,6 +1657,7 @@ export class Orchestrator {
           sharedMemories,
           archivedContext,
           agentSkillsText,
+          mcpSummary,
           recentMessages,
           dependencyOutputs: depOutputs,
           humanRedirects: ctrl?.redirects || [],

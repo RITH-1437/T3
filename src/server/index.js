@@ -129,7 +129,7 @@ function serveStatic(req, res) {
 }
 
 export function createServer({ store, registry, orchestrator, settings = {} }) {
-  const mcp = new MCPManager(store);
+  const mcp = orchestrator.mcpManager || new MCPManager(store);
   const sseClients = new Set();
   let wss = null;
   const guard = createRequestGuard({
