@@ -136,6 +136,7 @@ function applyTheme({ ui, diff } = {}) {
     else root.setAttribute('data-diff-theme', diff);
     localStorage.setItem('t3_theme_diff', diff);
   }
+  setTimeout(() => brainGraph?.redraw?.(), 0);
 }
 
 // Restore saved UI & diff themes immediately on load
@@ -745,9 +746,9 @@ const brainGraph = $('brainGraphCanvas') ? createBrainGraph({
     fillMemoryForm(mem);
     toast(`Loaded "${short(mem.title, 48)}" into editor.`, 'info', 2500);
   },
-  onStats: ({ nodes, links }) => {
+  onStats: ({ nodes, groups }) => {
     const el = $('brainGraphStats');
-    if (el) el.textContent = `${nodes} nodes · ${links} links`;
+    if (el) el.textContent = `${nodes} memories · ${groups} group(s)`;
   },
 }) : null;
 
@@ -990,11 +991,12 @@ function bindUI() {
   document.querySelectorAll('[data-brain-mode]').forEach(btn => {
     btn.addEventListener('click', () => setBrainMode(btn.dataset.brainMode));
   });
-  $('brainShowAgents')?.addEventListener('change', (e) => brainGraph?.setOptions({ agents: e.target.checked }));
-  $('brainShowTagLinks')?.addEventListener('change', (e) => brainGraph?.setOptions({ tagLinks: e.target.checked }));
-  $('brainZoomInBtn')?.addEventListener('click', () => brainGraph?.zoomBy(1.2));
-  $('brainZoomOutBtn')?.addEventListener('click', () => brainGraph?.zoomBy(0.82));
-  $('brainZoomResetBtn')?.addEventListener('click', () => brainGraph?.resetView());
+  document.querySelectorAll('[data-brain-group]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('[data-brain-group]').forEach(b => b.classList.toggle('active', b === btn));
+      brainGraph?.setGroupBy(btn.dataset.brainGroup);
+    });
+  });
   $('exportMemoryBtn').addEventListener('click', async () => {
     const data = await api('/api/memories/export/all');
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });

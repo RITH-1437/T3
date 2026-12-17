@@ -557,7 +557,7 @@
               </div>
               <div class="inline-actions">
                 <div class="filter-pills" role="tablist" aria-label="Brain view mode">
-                  <button type="button" class="filter-pill active" id="brainModeGraphBtn" data-brain-mode="graph">Graph Map</button>
+                  <button type="button" class="filter-pill active" id="brainModeGraphBtn" data-brain-mode="graph">Treemap</button>
                   <button type="button" class="filter-pill" id="brainModeListBtn" data-brain-mode="list">List</button>
                 </div>
                 <button type="button" class="btn btn-ghost btn-sm" id="exportMemoryBtn">Export</button>
@@ -574,27 +574,16 @@
             <div id="brainGraphWrap" class="brain-graph-wrap">
               <div class="brain-graph-bar">
                 <div class="brain-graph-toggles">
-                  <label class="mini-opt"><input type="checkbox" id="brainShowAgents" checked /> <span>Agent Hubs</span></label>
-                  <label class="mini-opt"><input type="checkbox" id="brainShowTagLinks" checked /> <span>Tag &amp; Topic Links</span></label>
-                  <span class="brain-graph-stats" id="brainGraphStats">0 nodes · 0 links</span>
+                  <div class="filter-pills" role="group" aria-label="Treemap grouping">
+                    <button type="button" class="filter-pill active" data-brain-group="category">By Category</button>
+                    <button type="button" class="filter-pill" data-brain-group="agent">By Agent</button>
+                  </div>
+                  <span class="brain-graph-stats" id="brainGraphStats">0 memories · 0 groups</span>
                 </div>
-                <div class="brain-graph-zoom">
-                  <button type="button" class="btn btn-ghost btn-xs" id="brainZoomInBtn" title="Zoom in">+</button>
-                  <button type="button" class="btn btn-ghost btn-xs" id="brainZoomOutBtn" title="Zoom out">−</button>
-                  <button type="button" class="btn btn-ghost btn-xs" id="brainZoomResetBtn" title="Reset view">Reset</button>
-                </div>
+                <span class="legend-hint">Click any tile to inspect or edit</span>
               </div>
               <div class="brain-graph-stage">
                 <canvas id="brainGraphCanvas"></canvas>
-              </div>
-              <div class="brain-graph-legend">
-                <span class="legend-item"><span class="legend-dot" style="background:#818cf8"></span>Decisions</span>
-                <span class="legend-item"><span class="legend-dot" style="background:#34d399"></span>Codebase</span>
-                <span class="legend-item"><span class="legend-dot" style="background:#38bdf8"></span>Discoveries</span>
-                <span class="legend-item"><span class="legend-dot" style="background:#fbbf24"></span>Lessons</span>
-                <span class="legend-item"><span class="legend-dot" style="background:#c084fc"></span>Projects</span>
-                <span class="legend-item"><span class="legend-dot legend-ring"></span>Agent Hub</span>
-                <span class="legend-hint">Drag nodes · Scroll to zoom · Click node to edit</span>
               </div>
             </div>
             <div id="memoryList" class="memory-list" hidden><div class="empty">No memories yet.</div></div>
