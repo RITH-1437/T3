@@ -19,7 +19,7 @@ export function createDefaultSettings(env = process.env) {
     allowedHosts: String(env.T3_ALLOWED_HOSTS || '').split(',').map(s => s.trim()).filter(Boolean),
     logRetentionDays: Number(env.T3_LOG_RETENTION_DAYS || 14),
     // Auto-clear and import context to the dedicated Context Archive Port when a session reaches this token limit.
-    contextTokenLimit: Number(env.T3_CONTEXT_TOKEN_LIMIT || 100000),
+    contextTokenLimit: Number(env.T3_CONTEXT_TOKEN_LIMIT || 400000),
     archivePort: Number(env.T3_ARCHIVE_PORT || (Number(env.T3_PORT || 7433) + 1)),
     archiveDbPath: env.T3_ARCHIVE_DB_PATH || './data/t3-context-archive.db',
   };

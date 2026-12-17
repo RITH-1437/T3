@@ -40,7 +40,7 @@ test('slash control commands: parse, help, status, agents, clone, remember, mode
     maxClonesPerAgent: 5,
     maxParallelTasks: 2,
     taskTimeoutMs: 15000,
-    contextTokenLimit: 100000,
+    contextTokenLimit: 400000,
   };
   const orchestrator = new Orchestrator({ store, registry, settings, archiveStore });
   const session = store.createSession({ objective: 'Verify control commands', mode: 'single', workspace: tmp });
@@ -57,7 +57,7 @@ test('slash control commands: parse, help, status, agents, clone, remember, mode
 
     const status = await orchestrator.sendChatMessage(session.id, { content: '/status' });
     assert.equal(status.ok, true);
-    assert.ok(status.message.includes('100,000 tokens'));
+    assert.ok(status.message.includes('400,000 tokens'));
 
     const clone = await orchestrator.sendChatMessage(session.id, { content: '/clone claude' });
     assert.equal(clone.ok, true);

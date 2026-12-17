@@ -561,7 +561,7 @@ async function loadSettingsAndAudit() {
   $('settingMaxClones').value = settings.maxClonesPerAgent ?? 5;
   $('settingMaxParallel').value = settings.maxParallelTasks ?? 3;
   $('settingTimeout').value = settings.taskTimeoutMs ?? 300000;
-  if ($('settingContextLimit')) $('settingContextLimit').value = settings.contextTokenLimit ?? 100000;
+  if ($('settingContextLimit')) $('settingContextLimit').value = settings.contextTokenLimit ?? 400000;
   $('settingApproval').checked = !!settings.requireCommandApproval;
   if ($('settingWriteAccess')) $('settingWriteAccess').checked = settings.agentWriteAccess !== false;
   if ($('settingFullAccess')) $('settingFullAccess').checked = settings.agentFullAccess === true;
@@ -576,7 +576,7 @@ function renderEnvInfo() {
   const originals = state.agents.filter(a => a.type === 'original');
   $('envInfo').innerHTML = `
     <div class="kv"><div class="k">Server</div><div class="v">http://${esc(s.host || '127.0.0.1')}:${esc(s.port || 7433)}</div></div>
-    <div class="kv"><div class="k">Context Archive Port</div><div class="v">http://${esc(s.host || '127.0.0.1')}:${esc(s.archivePort || 7434)} (auto at ${esc(Number(s.contextTokenLimit || 100000).toLocaleString())} tok)</div></div>
+    <div class="kv"><div class="k">Context Archive Port</div><div class="v">http://${esc(s.host || '127.0.0.1')}:${esc(s.archivePort || 7434)} (auto at ${esc(Number(s.contextTokenLimit || 400000).toLocaleString())} tok)</div></div>
     <div class="kv"><div class="k">Workspace root</div><div class="v">${esc(short(s.workspaceRoot || '-', 50))}</div></div>
     <div class="kv"><div class="k">DB path</div><div class="v">${esc(s.dbPath || './data/t3.db')}</div></div>
     <div class="kv"><div class="k">Command approval</div><div class="v">${s.requireCommandApproval ? 'required for dangerous ops' : 'off'}</div></div>

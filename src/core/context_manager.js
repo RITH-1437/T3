@@ -1,6 +1,6 @@
 import { short } from './utils.js';
 
-export const DEFAULT_CONTEXT_TOKEN_LIMIT = 100_000;
+export const DEFAULT_CONTEXT_TOKEN_LIMIT = 400_000;
 
 /** Fast, dependency-free token estimator (~4 characters per token for English/code). */
 export function estimateTokens(text) {

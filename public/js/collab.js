@@ -249,11 +249,11 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     if (redirectBtn) redirectBtn.disabled = !s;
     if (compactBtn) compactBtn.disabled = !s || !(s.messages?.length);
 
-    // Live Context Token Meter (auto-rollover at 100k tokens)
+    // Live Context Token Meter (auto-rollover at 400k tokens)
     const meter = $('collabTokenMeter');
     const tokText = $('collabTokenText');
     const tokFill = $('collabTokenFill');
-    const limit = Number(s?.contextUsage?.limit || getState().settings?.contextTokenLimit || 100000);
+    const limit = Number(s?.contextUsage?.limit || getState().settings?.contextTokenLimit || 400000);
     const msgs = s?.messages || [];
     const tokens = s?.contextUsage?.tokens ?? msgs.reduce((acc, m) => acc + Math.ceil(String(m.content || '').length / 4) + 12, 0);
     const tokPct = Math.min(100, Math.round((tokens / Math.max(1, limit)) * 100));

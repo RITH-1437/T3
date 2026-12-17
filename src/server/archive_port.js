@@ -53,7 +53,7 @@ export class ContextArchiveStore {
       payload.task_id ?? null,
       String(payload.objective || ''),
       String(payload.workspace || ''),
-      String(payload.reason || 'token_limit_100k'),
+      String(payload.reason || 'token_limit_400k'),
       tokenCount,
       messageCount,
       summary,

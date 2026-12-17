@@ -125,7 +125,7 @@ export class Orchestrator {
    * distilled Continuity Brief into Shared Brain, clear the bloated live messages, and seed the
    * fresh live session with the Continuity Brief so agents remember everything previously requested.
    */
-  async compactSessionContext(sessionId, { reason = 'token_limit_100k', force = false } = {}) {
+  async compactSessionContext(sessionId, { reason = 'token_limit_400k', force = false } = {}) {
     if (!sessionId || this._compactingSessions.has(sessionId)) {
       return { compacted: false, reason: 'busy_or_missing' };
     }

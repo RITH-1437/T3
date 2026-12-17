@@ -10,7 +10,7 @@ import { Orchestrator } from '../src/core/orchestrator.js';
 import { ContextArchiveStore, createContextArchiveServer } from '../src/server/archive_port.js';
 import { fetchArchivedContinuity } from '../src/core/context_manager.js';
 
-test('100k-token context rollover imports full history to Archive Port, clears live chat, and preserves user intent', async () => {
+test('400k-token context rollover imports full history to Archive Port, clears live chat, and preserves user intent', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 't3-ctx-'));
   const db = openDb(path.join(tmp, 't3.db'));
   const store = new Store(db);
@@ -29,7 +29,7 @@ test('100k-token context rollover imports full history to Archive Port, clears l
     maxClonesPerAgent: 5,
     maxParallelTasks: 2,
     taskTimeoutMs: 15000,
-    contextTokenLimit: 100_000,
+    contextTokenLimit: 400_000,
     archivePort,
   };
   const orchestrator = new Orchestrator({ store, registry, settings, archiveStore, archiveBaseUrl });
@@ -58,8 +58,8 @@ test('100k-token context rollover imports full history to Archive Port, clears l
       kind: 'decision',
       content: 'Using HttpOnly SameSite=Strict cookies with HS256 rotation.',
     });
-    // Push context over 100,000 tokens (~410,000 chars = ~102,500 tokens)
-    const bigChunk = 'x'.repeat(102_500);
+    // Push context over 400,000 tokens (~1,610,000 chars = ~402,500 tokens)
+    const bigChunk = 'x'.repeat(402_500);
     for (let i = 0; i < 4; i++) {
       store.createCollabMessage({
         session_id: session.id,
@@ -70,15 +70,15 @@ test('100k-token context rollover imports full history to Archive Port, clears l
     }
 
     const before = orchestrator.getSessionContextUsage(session.id);
-    assert.ok(before.tokens >= 100_000, `expected >= 100k tokens, got ${before.tokens}`);
+    assert.ok(before.tokens >= 400_000, `expected >= 400k tokens, got ${before.tokens}`);
     assert.equal(before.needsCompaction, true);
 
-    // 3. Trigger automatic threshold compaction (force: false proves 100k threshold triggers it)
+    // 3. Trigger automatic threshold compaction (force: false proves 400k threshold triggers it)
     const res = await orchestrator.compactSessionContext(session.id, { force: false });
     assert.equal(res.compacted, true);
     assert.ok(res.archiveId, 'archiveId should be returned from Archive Port');
     assert.ok(res.archiveUrl.includes(`:${archivePort}/archive/`), `archiveUrl should point to secondary port: ${res.archiveUrl}`);
-    assert.ok(res.clearedTokens >= 100_000);
+    assert.ok(res.clearedTokens >= 400_000);
     assert.equal(res.clearedMessages, 6);
 
     // 4. Verify live session was cleared down to a single clean 1-line rollover notice
