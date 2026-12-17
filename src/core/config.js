@@ -66,4 +66,12 @@ export const AGENT_DEFINITIONS = [
     capabilities: ['code', 'refactor', 'review', 'tests', 'terminal'],
     color: '#16a34a',
   },
+  {
+    id: 'clixad',
+    name: 'Clixad Free',
+    provider: 'Clixad Free CLI',
+    cliCommand: 'clixad',
+    capabilities: ['code', 'explain', 'review', 'research', 'free'],
+    color: '#a855f7',
+  },
 ];

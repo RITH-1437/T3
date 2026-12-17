@@ -21,6 +21,7 @@ const SOURCE_COLORS = {
   agy: '#4285f4',
   gemini: '#1a73e8',
   opencode: '#16a34a',
+  clixad: '#a855f7',
   t3: '#6366f1',
   user: '#0ea5e9',
 };

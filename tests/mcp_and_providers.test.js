@@ -7,6 +7,7 @@ import { openDb } from '../src/db/db.js';
 import { Store } from '../src/db/store.js';
 import { OpenCodeAdapter } from '../src/adapters/opencode.js';
 import { GeminiAdapter } from '../src/adapters/gemini.js';
+import { ClixadAdapter } from '../src/adapters/clixad.js';
 import { MCPManager } from '../src/core/mcp.js';
 
 test('OpenCodeAdapter and GeminiAdapter build clean non-interactive args over stdin', () => {
@@ -23,6 +24,10 @@ test('OpenCodeAdapter and GeminiAdapter build clean non-interactive args over st
   assert.ok(!gmR.args.includes('--yolo'));
   const gmW = gm.buildRunArgs('edit file', { permission: 'write' });
   assert.ok(gmW.args.includes('--yolo'));
+
+  const cd = new ClixadAdapter({ id: 'clixad', cliCommand: 'clixad' });
+  assert.deepEqual(cd.buildRunArgs('audit repo').args, ['-p', 'audit repo']);
+  assert.deepEqual(cd.buildRunArgs('hi', { oneShot: true }).args, ['ask', 'hi']);
 });
 
 test('MCPManager connects to a real stdio MCP server, lists tools, and calls a tool via JSON-RPC 2.0', async () => {

@@ -114,11 +114,11 @@ function agentColor(agentOrId) {
   const base = typeof agentOrId === 'string'
     ? agentOrId.split('-')[0]
     : (agentOrId?.parent_id || agentOrId?.id || '').split('-')[0];
-  return { codex: '#10a37f', claude: '#d97757', agy: '#4285f4', gemini: '#1a73e8', opencode: '#16a34a' }[base] || '#71717a';
+  return { codex: '#10a37f', claude: '#d97757', agy: '#4285f4', gemini: '#1a73e8', opencode: '#16a34a', clixad: '#a855f7' }[base] || '#71717a';
 }
 
 function agentIcon(agent) {
-  const map = { codex: ['Cx', '#10a37f'], claude: ['Cl', '#d97757'], agy: ['Ag', '#4285f4'], gemini: ['Gm', '#1a73e8'], opencode: ['Oc', '#16a34a'] };
+  const map = { codex: ['Cx', '#10a37f'], claude: ['Cl', '#d97757'], agy: ['Ag', '#4285f4'], gemini: ['Gm', '#1a73e8'], opencode: ['Oc', '#16a34a'], clixad: ['Cd', '#a855f7'] };
   const base = agent.parent_id || agent.id;
   const [label, color] = map[base] || [agent.name.slice(0,2), '#71717a'];
   return `<div class="agent-icon" style="background:${color};color:#fff">${esc(label)}</div>`;
@@ -667,7 +667,7 @@ function fillSkillForm(skill) {
   if ($('skillName')) $('skillName').value = skill?.name || '';
   if ($('skillDesc')) $('skillDesc').value = skill?.description || '';
   if ($('skillContent')) $('skillContent').value = skill?.content || '';
-  const selected = new Set(skill?.agents || ['codex', 'claude', 'agy', 'gemini', 'opencode']);
+  const selected = new Set(skill?.agents || ['codex', 'claude', 'agy', 'gemini', 'opencode', 'clixad']);
   document.querySelectorAll('input[name="skillAgent"]').forEach(cb => {
     cb.checked = selected.has(cb.value);
   });
