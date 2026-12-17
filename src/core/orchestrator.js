@@ -3,7 +3,7 @@ import { emit } from './events.js';
 import { sanitizeForMemory, shouldRequireApproval, evaluateObjectiveSafety } from './policy.js';
 import { short } from './utils.js';
 import { WorkspaceGuard, snapshotDirectory } from './workspace_guard.js';
-import { parseAgentDirectives, buildCollaborationPrompt, resolveTargetMention } from './agent_communicator.js';
+import { parseAgentDirectives, buildCollaborationPrompt, resolveTargetMention, cleanAgentReply, CONCISE_REPLY_RULE } from './agent_communicator.js';
 import {
   DEFAULT_CONTEXT_TOKEN_LIMIT,
   estimateMessagesTokens,
@@ -1600,13 +1600,14 @@ export class Orchestrator {
       emit('run:completed', { run: updatedRun, sessionId, taskId: task.id, agentId: agent.id, stepId: step.id, changes: persistedChanges });
 
       const outText = result.output || result.stdout || '';
+      const cleanOut = cleanAgentReply(outText);
       const directives = parseAgentDirectives(outText);
       const responseKind = opts.responseKind || (step.kind === 'review' || step.kind === 'test' ? 'review' : 'output');
       const responseChannel = opts.responseChannel || 'team';
 
       const msgBody = result.ok
-        ? (outText ? short(outText, 3000) : `Completed [${step.phase || step.kind}] with exit code 0.`)
-        : `[${result.status || 'failed'}] ${result.error || 'Unknown error'}`;
+        ? (cleanOut ? short(cleanOut, 1400) : `Completed [${step.phase || step.kind}] (exit 0).`)
+        : `[${result.status || 'failed'}] ${short(cleanAgentReply(result.error || 'Unknown error'), 800)}`;
 
       if (sessionId) {
         this.postCollabMessage({
@@ -1871,11 +1872,11 @@ export class Orchestrator {
     if (step.dependsOn?.length) {
       const depText = step.dependsOn.map(id => {
         const o = outputs.get(id);
-        return `--- Dependency ${id} (${o?.agentName || o?.agentId || 'unknown'}) ---\n${short(o?.output || o?.error || '(no output)', 6000)}`;
+        return `--- Dependency ${id} (${o?.agentName || o?.agentId || 'unknown'}) ---\n${short(cleanAgentReply(o?.output || o?.error || '(no output)'), 2000)}`;
       }).join('\n\n');
       prompt += `\n\nPrevious outputs:\n${depText}`;
     }
-    return prompt;
+    return `${prompt}\n\n${CONCISE_REPLY_RULE}`;
   }
 
   _consolidate(task, steps, outputs, conflicts = []) {
