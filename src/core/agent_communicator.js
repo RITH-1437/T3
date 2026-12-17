@@ -191,12 +191,16 @@ export function buildCollaborationPrompt({
   }
 
   parts.push('');
-  parts.push('Your Current Assignment:');
+  parts.push(phase === 'chat' ? 'User Message:' : 'Your Current Assignment:');
   parts.push(stepPrompt || objective);
 
   parts.push('');
   parts.push(CONCISE_REPLY_RULE);
-  parts.push('- Optional single-line tags when relevant: [FINDING: <cat>] | [QUESTION @<agent>] | [DELEGATE @<agent>] | [DECISION] | [MEMORY: <cat>] title :: body | [TEST: PASS|FAIL]');
+  if (phase === 'chat') {
+    parts.push('- Answer the user message directly. Do NOT inspect git status, scan files, or edit code unless the user explicitly asks.');
+  } else {
+    parts.push('- Optional single-line tags when relevant: [FINDING: <cat>] | [QUESTION @<agent>] | [DELEGATE @<agent>] | [DECISION] | [MEMORY: <cat>] title :: body | [TEST: PASS|FAIL]');
+  }
 
   return parts.join('\n');
 }

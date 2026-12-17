@@ -1154,12 +1154,33 @@ export class Orchestrator {
       metadata: { interactive: true },
     });
 
+    // Instant zero-token CEO T3 reply for casual greetings/small-talk in #team (don't burn real CLI tokens on "hi"!)
+    const isCasualGreeting = !target || target === 't3' || target === 'team';
+    if (isCasualGreeting && /^(hi|hello|hey|yo|sup|hola|good\s+(morning|afternoon|evening)|thanks|thank\s+you|thx|ok|okay|cool|nice)(\s+(all|team|everyone|there|t3|agents|guys))?[!.,?]*$/i.test(text)) {
+      const ready = this.registry.list()
+        .filter(a => a.type === 'original' && a.status !== 'offline')
+        .map(a => a.name);
+      const replyText = /^(thanks|thank\s+you|thx|ok|okay|cool|nice)/i.test(text)
+        ? `Got it! Let me know when you're ready for the next task.`
+        : `Hi! Team ready: ${ready.length ? ready.join(', ') : 'no local CLIs detected'}. Share a task, mention \`@codex\` / \`@claude\` / \`@agy\`, or type \`/help\`.`;
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: session.task_id,
+        channel,
+        from_agent_id: 't3',
+        to_agent_id: 'user',
+        kind: 'system',
+        content: replyText,
+      });
+      return { message: msg, dispatchedTo: 't3', quickReply: true };
+    }
+
     // If directed to a specific CLI agent (or clone), run a live interactive CLI turn!
     if (target && target !== 't3' && target !== 'team') {
       const agent = this.store.getAgent(target);
       if (agent) {
         const promptBody = mention.targetId ? mention.body : text;
-        this._dispatchDirectTurn(session, agent.id, promptBody, { channel, role: 'Direct Chat Response' }).catch(() => {});
+        this._dispatchDirectTurn(session, agent.id, promptBody, { channel, role: 'Direct Chat Response', silentAssign: true }).catch(() => {});
         return { message: msg, dispatchedTo: agent.id };
       }
     }
@@ -1186,16 +1207,7 @@ export class Orchestrator {
     const participants = (session.participants || []).map(id => this.store.getAgent(id)).filter(Boolean);
     const chosen = participants.find(a => this.registry.canAcceptWork(a)) || this.registry.list().find(a => a.type === 'original' && this.registry.canAcceptWork(a));
     if (chosen) {
-      this.postCollabMessage({
-        session_id: sessionId,
-        task_id: session.task_id,
-        channel: 'team',
-        from_agent_id: 't3',
-        to_agent_id: chosen.id,
-        kind: 'assignment',
-        content: `CEO T3 routing follow-up request to @${chosen.id}: ${short(text, 240)}`,
-      });
-      this._dispatchDirectTurn(session, chosen.id, text, { channel: 'team', role: 'Follow-up Turn' }).catch(() => {});
+      this._dispatchDirectTurn(session, chosen.id, text, { channel: 'team', role: 'Follow-up Turn', silentAssign: true }).catch(() => {});
       return { message: msg, dispatchedTo: chosen.id };
     }
 
@@ -1211,7 +1223,7 @@ export class Orchestrator {
     return { message: msg, dispatchedTo: null };
   }
 
-  async _dispatchDirectTurn(session, agentId, promptText, { channel = 'team', role = 'Direct Response', fromAgentId = 'user', kind = 'output' } = {}) {
+  async _dispatchDirectTurn(session, agentId, promptText, { channel = 'team', role = 'Direct Response', fromAgentId = 'user', kind = 'output', silentAssign = false } = {}) {
     const task = session.task_id ? this.store.getTask(session.task_id) : null;
     const step = {
       id: uid('step'),
@@ -1231,7 +1243,7 @@ export class Orchestrator {
       task || { id: session.task_id || uid('task'), objective: session.objective, workspace: session.workspace, session_id: session.id },
       step,
       new Map(),
-      { sessionId: session.id, responseChannel: channel, responseKind: kind, replyTo: fromAgentId, allowFollowUps: false }
+      { sessionId: session.id, responseChannel: channel, responseKind: kind, replyTo: fromAgentId, allowFollowUps: false, silentAssign }
     );
     return result;
   }
@@ -1546,7 +1558,7 @@ export class Orchestrator {
       : this._legacyPrompt(step, outputs, agentSkillsText);
 
     const assignText = `Assigned [${step.phase || step.kind}] "${step.title || step.kind}" to @${agent.id}${isolation.isolated ? ' (isolated worktree)' : ''}.`;
-    if (sessionId) {
+    if (sessionId && !opts.silentAssign) {
       this.postCollabMessage({
         session_id: sessionId,
         task_id: task.id,
@@ -1568,7 +1580,7 @@ export class Orchestrator {
         metadata: { stepId: step.id },
         mirrorToBus: false,
       });
-    } else {
+    } else if (!sessionId) {
       this.postMessage({ from_agent_id: 't3', to_agent_id: agent.id, task_id: task.id, kind: 'handoff', content: assignText, metadata: { stepId: step.id } });
     }
 
