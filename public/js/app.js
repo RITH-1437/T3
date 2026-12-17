@@ -1,7 +1,9 @@
 import { createCollabController } from './collab.js';
+import { createBrainGraph } from './brain_graph.js';
 
 const state = {
   view: 'dashboard',
+  brainMode: 'graph',
   agents: [],
   clones: [],
   tasks: [],
@@ -50,6 +52,7 @@ function setView(view) {
   const fab = $('chatFab');
   if (fab) fab.hidden = (view === 'collab');
   collabCtrl.setOpen(view === 'collab');
+  brainGraph?.setActive(view === 'brain' && state.brainMode === 'graph');
   if (view === 'ceo') renderLatestTask();
   if (view === 'brain') loadMemories();
   if (view === 'comms') loadMessages();
@@ -377,6 +380,7 @@ async function loadMemories() {
 }
 
 function renderMemories() {
+  brainGraph?.setData(state.memories);
   const el = $('memoryList');
   if (!state.memories.length) { el.innerHTML = '<div class="empty">No memories found.</div>'; return; }
   el.innerHTML = state.memories.map(m => `
@@ -520,6 +524,31 @@ function renderChatIndicators({ unread = 0, busy = false } = {}) {
   const live = $('chatFabLive'); if (live) live.hidden = !busy;
   const fab = $('chatFab');
   if (fab) fab.setAttribute('aria-label', `Open Live Workspace${unread ? ` (${unread} unread)` : ''}${busy ? ', agents working' : ''}`);
+}
+
+const brainGraph = $('brainGraphCanvas') ? createBrainGraph({
+  canvas: $('brainGraphCanvas'),
+  onSelectMemory: (mem) => {
+    fillMemoryForm(mem);
+    toast(`Loaded "${short(mem.title, 48)}" into editor.`, 'info', 2500);
+  },
+  onStats: ({ nodes, links }) => {
+    const el = $('brainGraphStats');
+    if (el) el.textContent = `${nodes} nodes · ${links} links`;
+  },
+}) : null;
+
+function setBrainMode(mode) {
+  state.brainMode = mode === 'list' ? 'list' : 'graph';
+  const isGraph = state.brainMode === 'graph';
+  const wrap = $('brainGraphWrap');
+  const list = $('memoryList');
+  if (wrap) wrap.hidden = !isGraph;
+  if (list) list.hidden = isGraph;
+  document.querySelectorAll('[data-brain-mode]').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.brainMode === state.brainMode);
+  });
+  brainGraph?.setActive(state.view === 'brain' && isGraph);
 }
 
 const collabCtrl = createCollabController({
@@ -692,6 +721,14 @@ function bindUI() {
   $('memoryResetBtn').addEventListener('click', () => fillMemoryForm(null));
   $('memorySearch').addEventListener('input', debounce(() => loadMemories().catch(showErr), 250));
   $('memoryCategoryFilter').addEventListener('change', () => loadMemories().catch(showErr));
+  document.querySelectorAll('[data-brain-mode]').forEach(btn => {
+    btn.addEventListener('click', () => setBrainMode(btn.dataset.brainMode));
+  });
+  $('brainShowAgents')?.addEventListener('change', (e) => brainGraph?.setOptions({ agents: e.target.checked }));
+  $('brainShowTagLinks')?.addEventListener('change', (e) => brainGraph?.setOptions({ tagLinks: e.target.checked }));
+  $('brainZoomInBtn')?.addEventListener('click', () => brainGraph?.zoomBy(1.2));
+  $('brainZoomOutBtn')?.addEventListener('click', () => brainGraph?.zoomBy(0.82));
+  $('brainZoomResetBtn')?.addEventListener('click', () => brainGraph?.resetView());
   $('exportMemoryBtn').addEventListener('click', async () => {
     const data = await api('/api/memories/export/all');
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });

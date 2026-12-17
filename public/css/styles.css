@@ -1302,3 +1302,54 @@ textarea { resize: vertical; min-height: 84px; line-height: 1.5; }
 .msg-chip.chip-bad { color: #fda4af; border-color: var(--danger-border); background: var(--danger-soft); }
 .msg-chip.chip-accent { color: var(--accent-hover); border-color: var(--accent-border); background: var(--accent-soft); cursor: pointer; }
 .msg-chip-btn:hover { border-color: var(--border-strong); color: var(--text); }
+
+/* Shared Brain Knowledge Graph Map */
+.brain-graph-wrap {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  overflow: hidden;
+}
+.brain-graph-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-subtle);
+}
+.brain-graph-toggles { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.brain-graph-stats { font-family: var(--mono); font-size: 11px; color: var(--muted-2); }
+.brain-graph-zoom { display: flex; align-items: center; gap: 4px; }
+.brain-graph-stage {
+  position: relative;
+  width: 100%;
+  height: 480px;
+  overflow: hidden;
+}
+.brain-graph-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  cursor: grab;
+  touch-action: none;
+}
+.brain-graph-legend {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--bg-subtle);
+  font-size: 11px;
+  color: var(--muted);
+}
+.legend-item { display: inline-flex; align-items: center; gap: 5px; }
+.legend-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.legend-dot.legend-ring { background: #18181b; border: 2px solid #818cf8; width: 10px; height: 10px; }
+.legend-hint { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--muted-2); }

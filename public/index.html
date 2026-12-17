@@ -501,6 +501,10 @@
                 <div class="panel-sub">Persistent SQLite knowledge shared by all agents</div>
               </div>
               <div class="inline-actions">
+                <div class="filter-pills" role="tablist" aria-label="Brain view mode">
+                  <button type="button" class="filter-pill active" id="brainModeGraphBtn" data-brain-mode="graph">Graph Map</button>
+                  <button type="button" class="filter-pill" id="brainModeListBtn" data-brain-mode="list">List</button>
+                </div>
                 <button type="button" class="btn btn-ghost btn-sm" id="exportMemoryBtn">Export</button>
                 <label class="btn btn-ghost btn-sm file-btn">Import <input type="file" id="importMemoryFile" accept="application/json" hidden></label>
               </div>
@@ -512,7 +516,33 @@
                 <option>global</option><option>projects</option><option>user_preferences</option><option>decisions</option><option>tasks</option><option>research</option><option>agent_discoveries</option><option>codebase_understanding</option><option>lessons_learned</option><option>important_conversations</option><option>execution_summaries</option>
               </select>
             </div>
-            <div id="memoryList" class="memory-list"><div class="empty">No memories yet.</div></div>
+            <div id="brainGraphWrap" class="brain-graph-wrap">
+              <div class="brain-graph-bar">
+                <div class="brain-graph-toggles">
+                  <label class="mini-opt"><input type="checkbox" id="brainShowAgents" checked /> <span>Agent Hubs</span></label>
+                  <label class="mini-opt"><input type="checkbox" id="brainShowTagLinks" checked /> <span>Tag &amp; Topic Links</span></label>
+                  <span class="brain-graph-stats" id="brainGraphStats">0 nodes · 0 links</span>
+                </div>
+                <div class="brain-graph-zoom">
+                  <button type="button" class="btn btn-ghost btn-xs" id="brainZoomInBtn" title="Zoom in">+</button>
+                  <button type="button" class="btn btn-ghost btn-xs" id="brainZoomOutBtn" title="Zoom out">−</button>
+                  <button type="button" class="btn btn-ghost btn-xs" id="brainZoomResetBtn" title="Reset view">Reset</button>
+                </div>
+              </div>
+              <div class="brain-graph-stage">
+                <canvas id="brainGraphCanvas"></canvas>
+              </div>
+              <div class="brain-graph-legend">
+                <span class="legend-item"><span class="legend-dot" style="background:#818cf8"></span>Decisions</span>
+                <span class="legend-item"><span class="legend-dot" style="background:#34d399"></span>Codebase</span>
+                <span class="legend-item"><span class="legend-dot" style="background:#38bdf8"></span>Discoveries</span>
+                <span class="legend-item"><span class="legend-dot" style="background:#fbbf24"></span>Lessons</span>
+                <span class="legend-item"><span class="legend-dot" style="background:#c084fc"></span>Projects</span>
+                <span class="legend-item"><span class="legend-dot legend-ring"></span>Agent Hub</span>
+                <span class="legend-hint">Drag nodes · Scroll to zoom · Click node to edit</span>
+              </div>
+            </div>
+            <div id="memoryList" class="memory-list" hidden><div class="empty">No memories yet.</div></div>
           </div>
           <div class="panel">
             <div class="panel-head">
