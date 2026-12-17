@@ -289,6 +289,35 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         return json(res, 200, result);
       }
 
+      // Skills (assigned across main agents: codex, claude, agy)
+      if (method === 'GET' && pathname === '/api/skills') {
+        const agentId = url.searchParams.get('agent') || null;
+        return json(res, 200, agentId ? registry.skillManager.forAgent(agentId) : registry.skillManager.list());
+      }
+      if (method === 'POST' && pathname === '/api/skills') {
+        const body = await readBody(req);
+        const saved = registry.skillManager.save(body);
+        orchestrator.audit('user', 'skill.created', 'skill', saved.id, { agents: saved.agents });
+        bus.emit('event', { event: 'agent:update', payload: { skillsUpdated: true }, ts: new Date().toISOString() });
+        return json(res, 201, saved);
+      }
+      const skillMatch = pathname.match(/^\/api\/skills\/([^/]+)$/);
+      if (skillMatch && method === 'PUT') {
+        const id = decodeURIComponent(skillMatch[1]);
+        const body = await readBody(req);
+        const saved = registry.skillManager.save({ ...body, id });
+        orchestrator.audit('user', 'skill.updated', 'skill', saved.id, { agents: saved.agents });
+        bus.emit('event', { event: 'agent:update', payload: { skillsUpdated: true }, ts: new Date().toISOString() });
+        return json(res, 200, saved);
+      }
+      if (skillMatch && method === 'DELETE') {
+        const id = decodeURIComponent(skillMatch[1]);
+        const removed = registry.skillManager.remove(id);
+        orchestrator.audit('user', 'skill.deleted', 'skill', id, {});
+        bus.emit('event', { event: 'agent:update', payload: { skillsUpdated: true }, ts: new Date().toISOString() });
+        return json(res, 200, removed);
+      }
+
       // Control Commands
       if (method === 'GET' && pathname === '/api/commands') {
         return json(res, 200, orchestrator.listControlCommands());

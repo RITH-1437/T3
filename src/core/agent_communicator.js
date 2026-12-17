@@ -103,6 +103,7 @@ export function buildCollaborationPrompt({
   teamRoster = [],
   sharedMemories = [],
   archivedContext = [],
+  agentSkillsText = '',
   recentMessages = [],
   dependencyOutputs = [],
   humanRedirects = [],
@@ -118,6 +119,11 @@ export function buildCollaborationPrompt({
   if (teamRoster.length) {
     parts.push('');
     parts.push(`Active Team: ${teamRoster.map(a => `@${a.id} (${a.name}, ${a.capabilities?.slice(0, 3).join('/') || 'agent'})`).join(', ')}`);
+  }
+
+  if (agentSkillsText) {
+    parts.push('');
+    parts.push(agentSkillsText);
   }
 
   if (sharedMemories.length) {

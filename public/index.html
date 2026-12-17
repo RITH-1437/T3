@@ -426,6 +426,46 @@
           </div>
           <div class="agent-cards" id="agentFleet"></div>
         </div>
+
+        <div class="grid-2-1">
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Installed Agent Skills</div>
+                <div class="panel-sub">Stored as SKILL.md files and automatically injected into assigned main agents (and their clones)</div>
+              </div>
+              <button type="button" class="btn btn-ghost btn-sm" id="refreshSkillsBtn">Reload</button>
+            </div>
+            <div id="skillsList" class="memory-list"><div class="empty">No skills loaded.</div></div>
+          </div>
+
+          <div class="panel">
+            <div class="panel-head">
+              <div>
+                <div class="panel-title">Create / Edit Skill</div>
+                <div class="panel-sub">Assign to Codex, Claude Code, and Antigravity</div>
+              </div>
+            </div>
+            <form id="skillForm" class="form">
+              <input type="hidden" id="skillId" />
+              <label class="field"><span>Skill name</span><input id="skillName" class="input" placeholder="e.g. t3-api-testing" required /></label>
+              <label class="field"><span>Description</span><input id="skillDesc" class="input" placeholder="Short summary of when/how to apply" /></label>
+              <div class="field">
+                <span>Assigned main agents</span>
+                <div class="skill-agent-checks">
+                  <label class="agent-chip"><input type="checkbox" name="skillAgent" value="codex" checked /> <span>Codex</span></label>
+                  <label class="agent-chip"><input type="checkbox" name="skillAgent" value="claude" checked /> <span>Claude Code</span></label>
+                  <label class="agent-chip"><input type="checkbox" name="skillAgent" value="agy" checked /> <span>Antigravity</span></label>
+                </div>
+              </div>
+              <label class="field"><span>Skill instructions (Markdown)</span><textarea id="skillContent" rows="5" class="input" placeholder="- Step-by-step rules the agent must follow..." required></textarea></label>
+              <div class="form-actions">
+                <button type="submit" class="btn btn-primary">Save Skill</button>
+                <button type="button" class="btn btn-ghost" id="skillResetBtn">Clear</button>
+              </div>
+            </form>
+          </div>
+        </div>
       </section>
 
       <!-- SHADOW CLONES -->

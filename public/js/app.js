@@ -5,6 +5,7 @@ const state = {
   view: 'dashboard',
   brainMode: 'graph',
   agents: [],
+  skills: [],
   clones: [],
   tasks: [],
   messages: [],
@@ -54,6 +55,7 @@ function setView(view) {
   collabCtrl.setOpen(view === 'collab');
   brainGraph?.setActive(view === 'brain' && state.brainMode === 'graph');
   if (view === 'ceo') renderLatestTask();
+  if (view === 'agents') loadSkills();
   if (view === 'brain') loadMemories();
   if (view === 'comms') loadMessages();
   if (view === 'tasks') loadTasks();
@@ -148,6 +150,7 @@ function agentCard(agent, { showControls = false } = {}) {
       <div class="meta-item"><div class="meta-k">Type</div><div class="meta-v">${esc(agent.type)}${isClone ? ` (${esc(agent.parent_id)})` : ''}</div></div>
     </div>
     <div class="agent-caps">${(agent.capabilities||[]).map(c => `<span class="cap">${esc(c)}</span>`).join('')}</div>
+    ${(agent.skills||[]).length ? `<div class="agent-skills" title="Active skills injected into this agent">${agent.skills.map(s => `<span class="skill-pill">&#9889; ${esc(s.name)}</span>`).join('')}</div>` : ''}
     ${pingRow}
     <div class="agent-path" title="${esc(detectedPath)}">${esc(detectedPath)}</div>
     ${actions}
@@ -492,8 +495,44 @@ function showModal(title, content) {
 }
 function hideModal() { $('modal').classList.remove('show'); $('modal').setAttribute('aria-hidden', 'true'); }
 
+async function loadSkills() {
+  const list = await api('/api/skills');
+  state.skills = Array.isArray(list) ? list : [];
+  renderSkills();
+}
+
+function renderSkills() {
+  const el = $('skillsList');
+  if (!el) return;
+  if (!state.skills.length) { el.innerHTML = '<div class="empty">No skills found.</div>'; return; }
+  el.innerHTML = state.skills.map(s => `
+    <div class="memory-item">
+      <div class="memory-top">
+        <div class="memory-title">&#9889; ${esc(s.name)}</div>
+        <span class="memory-cat">${esc((s.agents || []).join(' · '))}</span>
+      </div>
+      ${s.description ? `<div class="form-note" style="margin-bottom:6px">${esc(s.description)}</div>` : ''}
+      <div class="memory-content">${esc(short(s.content, 360))}</div>
+      <div class="memory-actions">
+        <button type="button" class="btn btn-ghost btn-sm" data-action="skill-edit" data-id="${esc(s.id)}">Edit</button>
+        <button type="button" class="btn btn-ghost btn-sm btn-danger" data-action="skill-delete" data-id="${esc(s.id)}">Delete</button>
+      </div>
+    </div>`).join('');
+}
+
+function fillSkillForm(skill) {
+  if ($('skillId')) $('skillId').value = skill?.id || '';
+  if ($('skillName')) $('skillName').value = skill?.name || '';
+  if ($('skillDesc')) $('skillDesc').value = skill?.description || '';
+  if ($('skillContent')) $('skillContent').value = skill?.content || '';
+  const selected = new Set(skill?.agents || ['codex', 'claude', 'agy']);
+  document.querySelectorAll('input[name="skillAgent"]').forEach(cb => {
+    cb.checked = selected.has(cb.value);
+  });
+}
+
 async function refreshAll() {
-  await Promise.all([loadStats(), loadAgents(), loadTasks(), loadMessages(), loadMemories()]);
+  await Promise.all([loadStats(), loadAgents(), loadSkills(), loadTasks(), loadMessages(), loadMemories()]);
   await collabCtrl.loadSessions(true);
   if (state.view === 'settings') await loadSettingsAndAudit();
 }
@@ -702,6 +741,29 @@ function bindUI() {
     }
   });
 
+  // Skill form
+  $('skillForm')?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const id = $('skillId').value.trim();
+    const agents = [...document.querySelectorAll('input[name="skillAgent"]:checked')].map(i => i.value);
+    const payload = {
+      name: $('skillName').value.trim(),
+      description: $('skillDesc').value.trim(),
+      agents: agents.length ? agents : ['codex', 'claude', 'agy'],
+      content: $('skillContent').value.trim(),
+      enabled: true,
+    };
+    try {
+      if (id) await api(`/api/skills/${encodeURIComponent(id)}`, { method: 'PUT', body: JSON.stringify(payload) });
+      else await api('/api/skills', { method: 'POST', body: JSON.stringify(payload) });
+      fillSkillForm(null);
+      toast(`Saved skill "${payload.name}" for ${payload.agents.join(', ')}.`, 'ok');
+      await Promise.all([loadSkills(), loadAgents()]);
+    } catch (err) { showErr(err); }
+  });
+  $('skillResetBtn')?.addEventListener('click', () => fillSkillForm(null));
+  $('refreshSkillsBtn')?.addEventListener('click', () => loadSkills().catch(showErr));
+
   // Memory form
   $('memoryForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -827,6 +889,14 @@ function bindUI() {
       } else if (action === 'task-cancel') {
         await api(`/api/tasks/${encodeURIComponent(id)}/cancel`, { method:'POST' });
         await refreshAll();
+      } else if (action === 'skill-edit') {
+        const sk = state.skills.find(s => s.id === id);
+        if (sk) { fillSkillForm(sk); $('skillName')?.focus(); }
+      } else if (action === 'skill-delete') {
+        if (!confirm(`Delete skill "${id}"?`)) return;
+        await api(`/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        toast(`Deleted skill "${id}".`, 'info');
+        await Promise.all([loadSkills(), loadAgents()]);
       } else if (action === 'mem-edit') {
         const mem = state.memories.find(m => m.id === id) || await api(`/api/memories/${encodeURIComponent(id)}`);
         fillMemoryForm(mem);

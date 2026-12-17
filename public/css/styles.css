@@ -1422,3 +1422,16 @@ textarea { resize: vertical; min-height: 84px; line-height: 1.5; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+/* Agent Skills pills & form */
+.agent-skills { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 10px; }
+.skill-pill {
+  font-family: var(--mono);
+  font-size: 10px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent-border);
+  color: var(--accent-hover);
+}
+.skill-agent-checks { display: flex; gap: 6px; flex-wrap: wrap; }

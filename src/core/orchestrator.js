@@ -1468,6 +1468,8 @@ export class Orchestrator {
         }).catch(() => [])
       : [];
 
+    const agentSkillsText = this.registry.skillManager?.formatForPrompt(agent.parent_id || agent.id) || '';
+
     const prompt = sessionId
       ? buildCollaborationPrompt({
           agent,
@@ -1478,13 +1480,14 @@ export class Orchestrator {
           teamRoster,
           sharedMemories,
           archivedContext,
+          agentSkillsText,
           recentMessages,
           dependencyOutputs: depOutputs,
           humanRedirects: ctrl?.redirects || [],
           workspace: isolation.cwd,
           isolated: isolation.isolated,
         })
-      : this._legacyPrompt(step, outputs);
+      : this._legacyPrompt(step, outputs, agentSkillsText);
 
     const assignText = `Assigned [${step.phase || step.kind}] "${step.title || step.kind}" to @${agent.id}${isolation.isolated ? ' (isolated worktree)' : ''}.`;
     if (sessionId) {
@@ -1907,7 +1910,7 @@ export class Orchestrator {
     }
   }
 
-  _legacyPrompt(step, outputs) {
+  _legacyPrompt(step, outputs, agentSkillsText = '') {
     let prompt = step.prompt;
     if (step.dependsOn?.length) {
       const depText = step.dependsOn.map(id => {
@@ -1916,7 +1919,7 @@ export class Orchestrator {
       }).join('\n\n');
       prompt += `\n\nPrevious outputs:\n${depText}`;
     }
-    return `${prompt}\n\n${CONCISE_REPLY_RULE}`;
+    return `${prompt}${agentSkillsText ? `\n\n${agentSkillsText}` : ''}\n\n${CONCISE_REPLY_RULE}`;
   }
 
   _consolidate(task, steps, outputs, conflicts = []) {

@@ -2,10 +2,12 @@ import { CodexAdapter } from '../adapters/codex.js';
 import { ClaudeAdapter } from '../adapters/claude.js';
 import { AgyAdapter } from '../adapters/agy.js';
 import { AGENT_DEFINITIONS } from './config.js';
+import { SkillManager } from './skills.js';
 
 export class AgentRegistry {
-  constructor(store) {
+  constructor(store, { skillManager } = {}) {
     this.store = store;
+    this.skillManager = skillManager || new SkillManager();
     this.adapters = new Map([
       ['codex', new CodexAdapter(AGENT_DEFINITIONS.find(a => a.id === 'codex'))],
       ['claude', new ClaudeAdapter(AGENT_DEFINITIONS.find(a => a.id === 'claude'))],
@@ -86,8 +88,15 @@ export class AgentRegistry {
     return { agent: this.store.getAgent(agent.id), test: result };
   }
 
-  list() { return this.store.listAgents(); }
-  get(id) { return this.store.getAgent(id); }
+  _attachSkills(agent) {
+    if (!agent) return null;
+    const baseId = agent.parent_id || agent.id;
+    const skills = this.skillManager.forAgent(baseId).map(s => ({ id: s.id, name: s.name, description: s.description }));
+    return { ...agent, skills };
+  }
+
+  list() { return this.store.listAgents().map(a => this._attachSkills(a)); }
+  get(id) { return this._attachSkills(this.store.getAgent(id)); }
 
   createClone(parentId, options = {}) {
     const parent = this.store.getAgent(parentId);

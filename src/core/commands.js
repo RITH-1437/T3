@@ -15,6 +15,8 @@ export const CONTROL_COMMANDS = [
   { name: 'remember', usage: '/remember <title> :: <content>', description: 'Save a fact or rule to Shared Second Brain' },
   { name: 'test', usage: '/test [codex|claude|agy]', description: 'Ping real agent CLI(s) to verify connectivity & auth' },
   { name: 'model', usage: '/model <agent> <model|default>', description: 'Set or reset a CLI model override for an agent' },
+  { name: 'skills', usage: '/skills [codex|claude|agy]', description: 'List active skills assigned to main agents' },
+  { name: 'skill', usage: '/skill <name> :: <instructions>', description: 'Create a new skill for all main agents (Codex, Claude, Antigravity)' },
 ];
 
 export function parseControlCommand(rawText) {
@@ -204,6 +206,35 @@ export async function executeControlCommand(orchestrator, rawText, { sessionId =
     orchestrator.store.updateAgentStatus(targetId, existing.status, { model: nextModel });
     orchestrator.audit('user', 'agent.updated', 'agent', targetId, { model: nextModel, via: '/model' });
     return reply(true, `Updated **${existing.name}** model to \`${nextModel || 'CLI default'}\`.`, { agent: orchestrator.registry.get(targetId) });
+  }
+
+  if (name === 'skills') {
+    const sm = orchestrator.registry.skillManager;
+    const targetId = argsText ? resolveAgentId(argsText.split(/\s+/)[0], agents) : null;
+    const list = targetId ? sm.forAgent(targetId) : sm.list();
+    if (!list.length) return reply(true, 'No skills found.', { skills: [] });
+    const lines = [targetId ? `**Skills for \`@${targetId}\`**` : '**All Agent Skills**'];
+    for (const s of list) {
+      lines.push(`- **${s.name}** (${s.agents.join(', ')}) — ${s.description || short(s.content, 80)}`);
+    }
+    return reply(true, lines.join('\n'), { skills: list });
+  }
+
+  if (name === 'skill') {
+    if (!argsText) return reply(false, 'Usage: `/skill <name> :: <instructions>`');
+    const parts = argsText.split('::');
+    if (parts.length < 2) return reply(false, 'Usage: `/skill <name> :: <instructions>`');
+    const skillName = parts[0].trim();
+    const content = parts.slice(1).join('::').trim();
+    const saved = orchestrator.registry.skillManager.save({
+      name: skillName,
+      description: short(content, 90),
+      agents: ['codex', 'claude', 'agy'],
+      enabled: true,
+      content,
+    });
+    orchestrator.audit('user', 'skill.saved', 'skill', saved.id, { agents: saved.agents, via: '/skill' });
+    return reply(true, `Created skill **${saved.name}** for all main agents (\`${saved.agents.join(', ')}\`).`, { skill: saved });
   }
 
   return reply(false, `Unknown command \`/${name}\`. Type \`/help\` to see available control commands.`);
