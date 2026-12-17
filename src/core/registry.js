@@ -37,7 +37,7 @@ export class AgentRegistry {
       const existing = this.store.getAgent(def.id);
       const adapter = this.adapters.get(def.id);
       const detection = adapter.detect({ force: true });
-      const keepAuth = existing?.auth_status && existing.auth_status !== 'unknown' && detection.installed;
+      const keepAuth = detection.authStatus === 'authenticated' && detection.installed;
       this.store.upsertAgent({
         id: def.id,
         name: def.name,
@@ -51,7 +51,7 @@ export class AgentRegistry {
         config: { ...(existing?.config || {}), color: def.color, detectedPath: detection.path, version: detection.version, helpPreview: detection.helpPreview },
         clone_index: null,
         last_seen_at: new Date().toISOString(),
-        auth_status: keepAuth ? existing.auth_status : detection.authStatus,
+        auth_status: keepAuth ? 'authenticated' : (detection.installed ? (detection.authStatus || 'unauthorized') : 'missing'),
       });
     }
     return this.list();
@@ -63,9 +63,8 @@ export class AgentRegistry {
       const detection = adapter.detect({ force: true });
       const existing = this.store.getAgent(def.id);
       if (!existing) continue;
-      const keepAuth = existing.auth_status && existing.auth_status !== 'unknown' && detection.installed;
       this.store.updateAgentStatus(def.id, detection.installed ? (existing.status === 'busy' ? 'busy' : 'idle') : 'offline', {
-        auth_status: keepAuth ? existing.auth_status : detection.authStatus,
+        auth_status: detection.installed ? (detection.authStatus || 'unauthorized') : 'missing',
         last_seen_at: new Date().toISOString(),
         config: { ...(existing.config || {}), detectedPath: detection.path, version: detection.version, helpPreview: detection.helpPreview },
       });
@@ -175,6 +174,7 @@ export class AgentRegistry {
   canAcceptWork(agent) {
     if (!agent) return false;
     if (agent.status === 'offline' || agent.status === 'stopped' || agent.status === 'error') return false;
+    if (agent.auth_status === 'unauthorized') return false;
     if (agent.status === 'busy') return false;
     return true;
   }

@@ -11,10 +11,9 @@ export class OpenCodeAdapter extends BaseCLIAdapter {
       const inv = resolveInvocation(this.cliCommand, resolvedPath, ['auth', 'list']);
       const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
       const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
-      if (/oauth|stored|environment/i.test(out)) return 'authenticated';
-      if (/no credentials|not logged in/i.test(out)) return 'unauthenticated';
+      if (/oauth|stored|environment/i.test(out) && !/no credentials|not logged in/i.test(out)) return 'authenticated';
     } catch {}
-    return 'unknown';
+    return 'unauthorized';
   }
 
   buildRunArgs(prompt, options = {}) {

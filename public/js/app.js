@@ -231,9 +231,9 @@ function setBtnLoading(btn, loading, label) {
 }
 
 function authBadge(authStatus) {
-  const s = String(authStatus || 'unknown').toLowerCase();
+  const s = String(authStatus || 'unauthorized').toLowerCase();
   if (s === 'authenticated') return `<span class="auth-pill ok">&#9679; authenticated</span>`;
-  if (['unauthenticated', 'missing', 'error'].includes(s)) return `<span class="auth-pill bad">&#9679; ${esc(s)}</span>`;
+  if (['unauthorized', 'unauthenticated', 'missing', 'error'].includes(s)) return `<span class="auth-pill bad">&#9679; ${esc(s)}</span>`;
   return `<span class="auth-pill muted">&#9675; ${esc(s)}</span>`;
 }
 

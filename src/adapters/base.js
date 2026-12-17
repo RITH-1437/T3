@@ -126,10 +126,8 @@ export class BaseCLIAdapter {
     } catch { return null; }
   }
 
-  inferAuthStatus(helpText) {
-    const t = String(helpText || '').toLowerCase();
-    if (t.includes('login') && t.includes('logout')) return 'unknown';
-    return 'unknown';
+  inferAuthStatus() {
+    return 'unauthorized';
   }
 
   /** Run a minimal read-only ping against the real CLI to verify end-to-end execution and auth. */
@@ -143,13 +141,13 @@ export class BaseCLIAdapter {
     });
     const latencyMs = Date.now() - started;
     const combined = `${res.error || ''}\n${res.stderr || ''}\n${res.output || ''}`.toLowerCase();
-    let authStatus = 'unknown';
+    let authStatus = 'unauthorized';
     if (res.ok) {
       authStatus = 'authenticated';
     } else if (res.status === 'missing') {
       authStatus = 'missing';
     } else if (/unauthori[sz]ed|not logged in|please login|sign in|api[_\s-]?key|401|403|authentication|credentials/i.test(combined)) {
-      authStatus = 'unauthenticated';
+      authStatus = 'unauthorized';
     } else {
       authStatus = 'error';
     }

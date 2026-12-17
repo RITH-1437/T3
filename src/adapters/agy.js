@@ -11,10 +11,9 @@ export class AgyAdapter extends BaseCLIAdapter {
       const inv = resolveInvocation(this.cliCommand, resolvedPath, ['usage']);
       const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
       const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
-      if (r.status === 0 || /gemini api key|quota|plan|credits/i.test(out)) return 'authenticated';
-      if (/not logged in|please login|sign in|unauthenticated/i.test(out)) return 'unauthenticated';
+      if ((r.status === 0 || /gemini api key|quota|plan|credits/i.test(out)) && !/not logged in|please login|sign in|unauthori[sz]ed/i.test(out)) return 'authenticated';
     } catch {}
-    return 'unknown';
+    return 'unauthorized';
   }
 
   buildRunArgs(prompt, options = {}) {

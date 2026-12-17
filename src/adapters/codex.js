@@ -11,10 +11,9 @@ export class CodexAdapter extends BaseCLIAdapter {
       const inv = resolveInvocation(this.cliCommand, resolvedPath, ['login', 'status']);
       const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
       const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
-      if (/logged in/i.test(out)) return 'authenticated';
-      if (/not logged in|unauthenticated/i.test(out)) return 'unauthenticated';
+      if (/logged in/i.test(out) && !/not logged in/i.test(out)) return 'authenticated';
     } catch {}
-    return 'unknown';
+    return 'unauthorized';
   }
 
   buildRunArgs(prompt, options = {}) {

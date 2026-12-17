@@ -94,9 +94,8 @@ export class ClaudeAdapter extends BaseCLIAdapter {
       const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
       const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
       if (/"loggedIn"\s*:\s*true/i.test(out)) return 'authenticated';
-      if (/"loggedIn"\s*:\s*false/i.test(out) || /not logged in/i.test(out)) return 'unauthenticated';
     } catch {}
-    return 'unknown';
+    return 'unauthorized';
   }
 
   buildRunArgs(prompt, options = {}) {

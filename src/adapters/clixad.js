@@ -18,10 +18,9 @@ export class ClixadAdapter extends BaseCLIAdapter {
         : resolveInvocation(this.cliCommand, resolvedPath, ['whoami']);
       const r = spawnSync(inv.cmd, inv.args, { encoding: 'utf8', timeout: 8000, shell: inv.shell, windowsHide: true });
       const out = `${r.stdout || ''}\n${r.stderr || ''}`.trim();
-      if (/@/.test(out) && !/not logged in/i.test(out)) return 'authenticated';
-      if (/not logged in|please login|sign in/i.test(out)) return 'unauthenticated';
+      if (/@/.test(out) && !/not logged in|please login/i.test(out)) return 'authenticated';
     } catch {}
-    return 'unknown';
+    return 'unauthorized';
   }
 
   _detectUncached() {
