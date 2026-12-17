@@ -26,6 +26,23 @@ const fmtClock = (iso) => {
   try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); } catch { return ''; }
 };
 
+async function copyText(text) {
+  const s = String(text ?? '');
+  if (navigator.clipboard?.writeText) {
+    try { await navigator.clipboard.writeText(s); return true; } catch {}
+  }
+  const ta = document.createElement('textarea');
+  ta.value = s;
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  let ok = false;
+  try { ok = document.execCommand('copy'); } catch {}
+  ta.remove();
+  return ok;
+}
+
 const KIND_LABELS = {
   user: 'You',
   plan: 'CEO Plan',
@@ -437,6 +454,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
             ${to ? `<span class="chat-msg-arrow">→</span><span class="chat-msg-to">${esc(agentLabel(to))}</span>` : ''}
             <span class="chat-kind-tag kind-tag-${esc(kind)}">${esc(kindLabel)}</span>
             <span class="chat-msg-time">${esc(fmtClock(m.created_at))}</span>
+            <button type="button" class="msg-copy-btn" data-collab-copy-msg="${esc(m.id)}" title="Copy message">Copy</button>
           </div>
           <div class="chat-msg-content">${formatRichText(m.content)}</div>
           ${chips.length ? `<div class="chat-msg-foot">${chips.join('')}</div>` : ''}
@@ -1508,6 +1526,23 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       if (pMode) {
         collab.previewMode = pMode.dataset.collabPreviewMode;
         renderPreview();
+        return;
+      }
+
+      const copyBtn = e.target.closest('[data-collab-copy-msg]');
+      if (copyBtn) {
+        const mid = copyBtn.dataset.collabCopyMsg;
+        const found = (collab.activeSession?.messages || []).find(m => m.id === mid);
+        if (found) {
+          const ok = await copyText(found.content);
+          if (ok) {
+            copyBtn.textContent = 'Copied ✓';
+            copyBtn.classList.add('copied');
+            setTimeout(() => { copyBtn.textContent = 'Copy'; copyBtn.classList.remove('copied'); }, 1500);
+          } else {
+            notify('Could not copy to clipboard.', 'warn');
+          }
+        }
         return;
       }
 

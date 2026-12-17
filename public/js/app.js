@@ -453,7 +453,10 @@ function renderMessages() {
         <div class="msg-kind">${esc(m.kind)} ${m.task_id ? `· task ${esc(m.task_id.slice(0,12))}` : ''}</div>
       </div>
       <div class="msg-content">${esc(m.content)}</div>
-      <div class="msg-time">${esc(fmtTime(m.created_at))}</div>
+      <div class="msg-time-col">
+        <div class="msg-time">${esc(fmtTime(m.created_at))}</div>
+        <button type="button" class="msg-copy-btn" data-action="copy-msg" data-id="${esc(m.id)}" title="Copy message">Copy</button>
+      </div>
     </div>`).join('');
 }
 
@@ -1069,6 +1072,32 @@ function bindUI() {
         await api(`/api/skills/${encodeURIComponent(id)}`, { method: 'DELETE' });
         toast(`Deleted skill "${id}".`, 'info');
         await Promise.all([loadSkills(), loadAgents()]);
+      } else if (action === 'copy-msg') {
+        const msg = state.messages.find(m => m.id === id);
+        if (msg) {
+          const text = String(msg.content ?? '');
+          let copied = false;
+          if (navigator.clipboard?.writeText) {
+            try { await navigator.clipboard.writeText(text); copied = true; } catch {}
+          }
+          if (!copied) {
+            const ta = document.createElement('textarea');
+            ta.value = text;
+            ta.style.position = 'fixed';
+            ta.style.opacity = '0';
+            document.body.appendChild(ta);
+            ta.select();
+            try { copied = document.execCommand('copy'); } catch {}
+            ta.remove();
+          }
+          if (copied) {
+            btn.textContent = 'Copied ✓';
+            btn.classList.add('copied');
+            setTimeout(() => { btn.textContent = 'Copy'; btn.classList.remove('copied'); }, 1500);
+          } else {
+            toast('Could not copy to clipboard.', 'warn');
+          }
+        }
       } else if (action === 'mem-edit') {
         const mem = state.memories.find(m => m.id === id) || await api(`/api/memories/${encodeURIComponent(id)}`);
         fillMemoryForm(mem);

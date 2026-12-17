@@ -1748,3 +1748,22 @@ textarea { resize: vertical; min-height: 84px; line-height: 1.5; }
 @media (prefers-reduced-motion: reduce) {
   .confirm-card { animation: none; }
 }
+
+/* Message Copy Button */
+.msg-copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  background: var(--bg-subtle);
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 1.4;
+  transition: color 0.14s ease, border-color 0.14s ease, background 0.14s ease;
+}
+.msg-copy-btn:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-3); }
+.msg-copy-btn.copied { color: #34d399; border-color: var(--ok-border); background: var(--ok-soft); }
+.msg-time-col { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
