@@ -131,19 +131,7 @@ export function readLocalCliUsage({ includeOpenCodeCli = false } = {}) {
     }
   } catch {}
 
-  // 2. Codex local session index count
-  try {
-    const idxPath = path.join(home, '.codex', 'session_index.jsonl');
-    if (fs.existsSync(idxPath)) {
-      const lines = fs.readFileSync(idxPath, 'utf8').split(/\r?\n/).filter(Boolean);
-      out.codex = {
-        available: true,
-        localSessions: lines.length,
-      };
-    }
-  } catch {}
-
-  // 3. OpenCode local stats (only runs CLI when explicitly asked via /usage cli or /usage @opencode)
+  // 2. OpenCode local stats (only runs CLI when explicitly asked via /usage cli or /usage @opencode)
   if (includeOpenCodeCli) {
     try {
       const r = spawnSync('opencode', ['stats', '--days', '7'], {
@@ -222,8 +210,6 @@ export async function buildUsageReport(orchestrator, { sessionId = null, scope =
     if (agentId === 'claude' && cliStats.claude?.available) {
       const c = cliStats.claude;
       lines.push(`- Local Claude CLI cache: **${c.totalSessions}** session(s) · **${c.totalMessages.toLocaleString()}** msg(s) · **${c.totalToolCalls.toLocaleString()}** tool calls (through ${c.lastComputedDate || 'recent'})`);
-    } else if (agentId === 'codex' && cliStats.codex?.available) {
-      lines.push(`- Local Codex CLI history: **${cliStats.codex.localSessions}** session(s) indexed`);
     } else if (agentId === 'opencode' && cliStats.opencode?.summary) {
       lines.push(`- Local OpenCode CLI (7d): ${cliStats.opencode.summary}`);
     }
@@ -234,11 +220,6 @@ export async function buildUsageReport(orchestrator, { sessionId = null, scope =
       lines.push(`- **Claude Code**: ${c.totalSessions} session(s) · ${c.totalMessages.toLocaleString()} msg(s) · ${c.totalToolCalls.toLocaleString()} tool calls (${c.activeDays} active days)`);
     } else {
       lines.push('- **Claude Code**: no local `stats-cache.json` found');
-    }
-    if (cliStats.codex?.available) {
-      lines.push(`- **Codex**: ${cliStats.codex.localSessions} local CLI session(s)`);
-    } else {
-      lines.push('- **Codex**: no local session index found');
     }
     if (cliStats.opencode?.summary) {
       lines.push(`- **OpenCode (7d)**: ${cliStats.opencode.summary}`);

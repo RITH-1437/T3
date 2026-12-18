@@ -63,7 +63,7 @@ test('400k-token context rollover imports full history to Archive Port, clears l
     for (let i = 0; i < 4; i++) {
       store.createCollabMessage({
         session_id: session.id,
-        from_agent_id: 'codex',
+        from_agent_id: 'opencode',
         kind: 'output',
         content: `Verbose build log #${i}: ${bigChunk}`,
       });

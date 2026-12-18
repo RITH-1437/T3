@@ -96,7 +96,7 @@
           <div class="stat-card">
             <div class="stat-label">Original Agents</div>
             <div class="stat-value" id="statAgents">-</div>
-            <div class="stat-sub" id="statAgentsSub">Codex · Claude · Antigravity</div>
+            <div class="stat-sub" id="statAgentsSub">Claude · Antigravity · OpenCode</div>
           </div>
           <div class="stat-card">
             <div class="stat-label">Shadow Clones</div>
@@ -142,7 +142,7 @@
               <div class="ceo-avatar">T3</div>
               <div class="ceo-body">
                 <div class="ceo-name">T3 — Central Executive Orchestrator</div>
-                <p class="ceo-desc">Plans multi-agent missions across Codex, Claude Code, and Antigravity, coordinates parallel git worktrees, routes questions, and persists shared memory.</p>
+                <p class="ceo-desc">Plans multi-agent missions across Claude Code, Antigravity, and OpenCode, coordinates parallel git worktrees, routes questions, and persists shared memory.</p>
                 <div class="ceo-meta" id="ceoMeta"></div>
               </div>
             </div>
@@ -450,7 +450,7 @@
             <div class="panel-head">
               <div>
                 <div class="panel-title">Create / Edit Skill</div>
-                <div class="panel-sub">Assign to Codex, Claude Code, and Antigravity</div>
+                <div class="panel-sub">Assign to Claude Code, Antigravity, and OpenCode</div>
               </div>
             </div>
             <form id="skillForm" class="form">
@@ -460,11 +460,9 @@
               <div class="field">
                 <span>Assigned main agents</span>
                 <div class="skill-agent-checks">
-                  <label class="agent-chip"><input type="checkbox" name="skillAgent" value="codex" checked /> <span>Codex</span></label>
                   <label class="agent-chip"><input type="checkbox" name="skillAgent" value="claude" checked /> <span>Claude Code</span></label>
                   <label class="agent-chip"><input type="checkbox" name="skillAgent" value="agy" checked /> <span>Antigravity (Gemini)</span></label>
                   <label class="agent-chip"><input type="checkbox" name="skillAgent" value="opencode" checked /> <span>OpenCode</span></label>
-                  <label class="agent-chip"><input type="checkbox" name="skillAgent" value="clixad" checked /> <span>Clixad Free</span></label>
                 </div>
               </div>
               <label class="field"><span>Skill instructions (Markdown)</span><textarea id="skillContent" rows="5" class="input" placeholder="- Step-by-step rules the agent must follow..." required></textarea></label>
@@ -664,7 +662,7 @@
               </label>
               <label class="field field-inline"><input type="checkbox" id="settingApproval" /> <span>Require approval for dangerous objectives/commands</span></label>
               <label class="field field-inline"><input type="checkbox" id="settingWriteAccess" /> <span>Allow implementation steps to edit workspace files</span></label>
-              <label class="field field-inline" title="Claude: --permission-mode bypassPermissions · Codex: --sandbox danger-full-access · Antigravity: accept-edits"><input type="checkbox" id="settingFullAccess" /> <span>Full access: agents run any command without asking (no permission prompts, no sandbox)</span></label>
+              <label class="field field-inline" title="Claude: --permission-mode bypassPermissions · Antigravity: accept-edits · OpenCode: --auto"><input type="checkbox" id="settingFullAccess" /> <span>Full access: agents run any command without asking (no permission prompts, no sandbox)</span></label>
               <div class="form-actions">
                 <button class="btn btn-primary" type="submit">Save Settings</button>
                 <span class="form-note" id="settingsStatus"></span>

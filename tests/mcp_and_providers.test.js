@@ -6,12 +6,11 @@ import path from 'node:path';
 import { openDb } from '../src/db/db.js';
 import { Store } from '../src/db/store.js';
 import { OpenCodeAdapter, openCodeHasStoredCredentials } from '../src/adapters/opencode.js';
-import { ClixadAdapter } from '../src/adapters/clixad.js';
 import { AgyAdapter } from '../src/adapters/agy.js';
 import { resolveTargetMention } from '../src/core/agent_communicator.js';
 import { MCPManager } from '../src/core/mcp.js';
 
-test('OpenCode, Clixad, and unified Antigravity/Gemini adapters build clean args and @gemini aliases to agy', () => {
+test('OpenCode and unified Antigravity/Gemini adapters build clean args and @gemini aliases to agy', () => {
   const oc = new OpenCodeAdapter({ id: 'opencode', cliCommand: 'opencode' });
   const ocW = oc.buildRunArgs('fix bug', { permission: 'write', model: 'anthropic/claude-sonnet' });
   assert.equal(ocW.stdin, 'fix bug');
@@ -24,10 +23,6 @@ test('OpenCode, Clixad, and unified Antigravity/Gemini adapters build clean args
   const m = resolveTargetMention('@gemini check this', [{ id: 'agy', name: 'Antigravity (Gemini)' }]);
   assert.equal(m.targetId, 'agy');
   assert.equal(m.body, 'check this');
-
-  const cd = new ClixadAdapter({ id: 'clixad', cliCommand: 'clixad' });
-  assert.deepEqual(cd.buildRunArgs('audit repo').args, ['-p', 'audit repo']);
-  assert.deepEqual(cd.buildRunArgs('hi', { oneShot: true }).args, ['ask', 'hi']);
 });
 
 test('OpenCode auth detection falls back to stored credentials when auth list is not a TTY', () => {

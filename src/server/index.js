@@ -386,7 +386,7 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         return json(res, 200, removed);
       }
 
-      // Skills (assigned across main agents: codex, claude, agy, gemini, opencode)
+      // Skills (assigned across main agents: claude, agy, opencode)
       if (method === 'GET' && pathname === '/api/skills') {
         const agentId = url.searchParams.get('agent') || null;
         return json(res, 200, agentId ? registry.skillManager.forAgent(agentId) : registry.skillManager.list());

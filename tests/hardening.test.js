@@ -10,7 +10,7 @@ import { AgentRegistry } from '../src/core/registry.js';
 import { Orchestrator } from '../src/core/orchestrator.js';
 import { BaseCLIAdapter, resolveInvocation } from '../src/adapters/base.js';
 import { ClaudeAdapter } from '../src/adapters/claude.js';
-import { CodexAdapter } from '../src/adapters/codex.js';
+import { OpenCodeAdapter } from '../src/adapters/opencode.js';
 import { AgyAdapter } from '../src/adapters/agy.js';
 import { createServer } from '../src/server/index.js';
 import { createRequestGuard } from '../src/server/security.js';
@@ -77,13 +77,13 @@ function wsUpgrade(port, headers) {
 }
 
 test('server refuses cross-site, rebinding, and non-JSON requests; WS checks Origin; preview is scoped', async () => {
-  const h = harness({ codex: ECHO, claude: ECHO, agy: ECHO });
+  const h = harness({ opencode: ECHO, claude: ECHO, agy: ECHO });
   const server = createServer({ store: h.store, registry: h.registry, orchestrator: h.orchestrator, settings: h.settings });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const port = server.address().port;
   const host = `127.0.0.1:${port}`;
   try {
-    const body = JSON.stringify({ objective: 'say hi', mode: 'single', agentIds: ['codex'] });
+    const body = JSON.stringify({ objective: 'say hi', mode: 'single', agentIds: ['opencode'] });
     const json = { 'Content-Type': 'application/json', Host: host };
 
     // Drive-by from another website
@@ -129,9 +129,9 @@ test('auth token is enforced when configured', async () => {
 test('a question asked while holding the only execution slot does not deadlock', async () => {
   const asker = `let i='';process.stdin.on('data',d=>i+=d);process.stdin.on('end',()=>{console.log('working');console.log('[QUESTION @claude] Which module format?');});`;
   const answerer = `let i='';process.stdin.on('data',d=>i+=d);process.stdin.on('end',()=>console.log('Use ESM.'));`;
-  const h = harness({ codex: asker, claude: answerer, agy: ECHO }, { maxParallelTasks: 1 });
+  const h = harness({ opencode: asker, claude: answerer, agy: ECHO }, { maxParallelTasks: 1 });
   try {
-    const task = await h.orchestrator.submitObjective({ objective: 'Check module format', mode: 'single', agentIds: ['codex'] });
+    const task = await h.orchestrator.submitObjective({ objective: 'Check module format', mode: 'single', agentIds: ['opencode'] });
     const done = await waitFor(() => {
       const t = h.store.getTask(task.id);
       return ['completed', 'failed', 'cancelled'].includes(t.status) ? t : null;
@@ -139,7 +139,7 @@ test('a question asked while holding the only execution slot does not deadlock',
     assert.equal(done.status, 'completed');
     const answers = h.store.listCollabMessages({ session_id: task.session_id }).filter(m => m.kind === 'answer');
     assert.ok(answers.some(m => /Use ESM/.test(m.content)), 'claude answered the question');
-    assert.equal(h.store.getAgent('codex').status, 'idle');
+    assert.equal(h.store.getAgent('opencode').status, 'idle');
     assert.equal(h.store.getAgent('claude').status, 'idle');
   } finally {
     h.db.close();
@@ -148,9 +148,9 @@ test('a question asked while holding the only execution slot does not deadlock',
 
 test('a task whose every step fails is reported as failed, and dependents are skipped', async () => {
   const boom = `process.stdin.resume();process.stdin.on('end',()=>{console.error('boom');process.exit(3);});`;
-  const h = harness({ codex: boom, claude: boom, agy: boom });
+  const h = harness({ opencode: boom, claude: boom, agy: boom });
   try {
-    const task = await h.orchestrator.submitObjective({ objective: 'Do the thing', mode: 'review', agentIds: ['codex', 'claude'] });
+    const task = await h.orchestrator.submitObjective({ objective: 'Do the thing', mode: 'review', agentIds: ['opencode', 'claude'] });
     const done = await waitFor(() => {
       const t = h.store.getTask(task.id);
       return ['completed', 'failed', 'cancelled'].includes(t.status) ? t : null;
@@ -164,9 +164,9 @@ test('a task whose every step fails is reported as failed, and dependents are sk
 });
 
 test('auto-spawned shadow clones are removed when their session ends', async () => {
-  const h = harness({ codex: ECHO, claude: ECHO, agy: ECHO });
+  const h = harness({ opencode: ECHO, claude: ECHO, agy: ECHO });
   try {
-    const task = await h.orchestrator.submitObjective({ objective: 'Parallel thing', mode: 'parallel', agentIds: ['codex'], cloneCount: 2 });
+    const task = await h.orchestrator.submitObjective({ objective: 'Parallel thing', mode: 'parallel', agentIds: ['opencode'], cloneCount: 2 });
     assert.equal(h.registry.list().filter(a => a.type === 'clone').length, 2);
     await waitFor(() => h.store.getTask(task.id).status === 'completed');
     await waitFor(() => h.registry.list().filter(a => a.type === 'clone').length === 0);
@@ -182,11 +182,10 @@ test('CLI adapters: prompts go over stdin, write steps get edit permission, cmd 
   assert.deepEqual(claude.args.slice(claude.args.indexOf('--permission-mode'), claude.args.indexOf('--permission-mode') + 2), ['--permission-mode', 'acceptEdits']);
   assert.ok(!new ClaudeAdapter({ id: 'claude', cliCommand: 'claude' }).buildRunArgs('x', { permission: 'read' }).args.includes('--permission-mode'));
 
-  const codexW = new CodexAdapter({ id: 'codex', cliCommand: 'codex' }).buildRunArgs('x', { permission: 'write' }).args;
-  assert.ok(codexW.includes('--skip-git-repo-check'));
-  assert.equal(codexW[codexW.indexOf('--sandbox') + 1], 'workspace-write');
-  const codexR = new CodexAdapter({ id: 'codex', cliCommand: 'codex' }).buildRunArgs('x', {}).args;
-  assert.equal(codexR[codexR.indexOf('--sandbox') + 1], 'read-only');
+  const opencodeW = new OpenCodeAdapter({ id: 'opencode', cliCommand: 'opencode' }).buildRunArgs('x', { permission: 'write' }).args;
+  assert.ok(opencodeW.includes('--auto'));
+  const opencodeR = new OpenCodeAdapter({ id: 'opencode', cliCommand: 'opencode' }).buildRunArgs('x', {}).args;
+  assert.ok(!opencodeR.includes('--auto'));
 
   const agyW = new AgyAdapter({ id: 'agy', cliCommand: 'agy' }).buildRunArgs('-rf "x"', { permission: 'write' }).args;
   assert.deepEqual(agyW.slice(0, 2), ['--mode', 'accept-edits']);
@@ -199,7 +198,7 @@ test('CLI adapters: prompts go over stdin, write steps get edit permission, cmd 
 
   if (process.platform === 'win32') {
     assert.throws(() => resolveInvocation('agy', 'C:\\bin\\agy.cmd', ['--print', 'hi & calc']), /metacharacters/);
-    assert.equal(resolveInvocation('codex', 'C:\\bin\\codex.cmd', ['exec', '-']).cmd, 'cmd.exe');
+    assert.equal(resolveInvocation('opencode', 'C:\\bin\\opencode.cmd', ['exec', '-']).cmd, 'cmd.exe');
   }
 });
 

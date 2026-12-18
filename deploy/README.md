@@ -43,10 +43,10 @@ node -v   # v22.x — must be >= 22.5
 Install the CLIs you actually use. Known npm packages:
 
 ```bash
-sudo npm install -g @openai/codex @anthropic-ai/claude-code opencode-ai
+sudo npm install -g @anthropic-ai/claude-code opencode-ai
 ```
 
-Install Antigravity (`agy`) and Clixad with their official installers. `agy`
+Install Antigravity (`agy`) with its official installer. `agy`
 installs as a single binary at `~/.local/bin/agy`; the bundled systemd unit
 already puts `~/.local/bin` on the service `PATH`, so install it as `t3`.
 
@@ -54,7 +54,6 @@ Authenticate **as the `t3` user**, because CLI credentials are per-user:
 
 ```bash
 sudo -iu t3
-codex login --device-auth
 claude auth login
 opencode auth login   # interactive TUI — run it from an SSH terminal
 exit
@@ -63,7 +62,7 @@ exit
 Check what T3 will detect later:
 
 ```bash
-sudo -iu t3 bash -lc 'codex --version; claude --version; agy --version; opencode --version'
+sudo -iu t3 bash -lc 'claude --version; agy --version; opencode --version'
 ```
 
 ## 4. Install T3
@@ -215,7 +214,7 @@ service”), or use Task Scheduler with *Run whether user is logged on or not*.
 ## 10. Docker on the home box (optional)
 
 Docker is fine for the server, but CLI OAuth inside a container is painful:
-mount the CLI auth directories (for example `~/.codex`, `~/.claude`,
+mount the CLI auth directories (for example `~/.gemini`, `~/.claude`,
 `~/.config/opencode`) and a persistent volume for `/var/lib/t3`. Use
 `restart: unless-stopped`, publish only `7433`, and keep `7434` on the compose
 network. No Dockerfile is shipped yet; native install is the recommended path

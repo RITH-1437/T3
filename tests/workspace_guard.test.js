@@ -59,10 +59,10 @@ test('identical workspace content is not reported as a conflict', async (t) => {
   const repo = makeRepo({ 'a.txt': 'base\n' });
   t.after(() => fs.rmSync(repo, { recursive: true, force: true }));
   const guard = new WorkspaceGuard();
-  const iso = guard.prepareIsolation({ workspace: repo, sessionId: 's2', agentId: 'codex', stepId: 'st1', isolate: true });
+  const iso = guard.prepareIsolation({ workspace: repo, sessionId: 's2', agentId: 'opencode', stepId: 'st1', isolate: true });
   fs.writeFileSync(path.join(iso.worktreePath, 'a.txt'), 'same\n');
   fs.writeFileSync(path.join(repo, 'a.txt'), 'same\n');
-  const { conflicts } = await guard.finalizeIsolation({ workspace: repo, isolation: iso, sessionId: 's2', agentId: 'codex' });
+  const { conflicts } = await guard.finalizeIsolation({ workspace: repo, isolation: iso, sessionId: 's2', agentId: 'opencode' });
   assert.equal(conflicts.length, 0);
   guard.cleanupSession('s2');
 });

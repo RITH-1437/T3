@@ -498,7 +498,7 @@ export class Orchestrator {
 
     const steps = [];
     if (mode === 'collaborative') {
-      const workers = activeRoster.length ? activeRoster : [available[0]?.id || originals[0]?.id || 'codex'];
+      const workers = activeRoster.length ? activeRoster : [available[0]?.id || originals[0]?.id || 'claude'];
       const auditSteps = [];
       const implSteps = [];
       const reviewSteps = [];
@@ -642,7 +642,7 @@ export class Orchestrator {
         dependsOn: steps.map(s => s.id),
       });
     } else if (mode === 'review') {
-      const primary = activeRoster[0] || available[0]?.id || 'codex';
+      const primary = activeRoster[0] || available[0]?.id || 'claude';
       const reviewer = activeRoster[1] || available.find(a => a.id !== primary)?.id || 'claude';
       const s1 = {
         id: uid('step'),
@@ -684,7 +684,7 @@ export class Orchestrator {
       };
       steps.push(s1, s2, s3);
     } else {
-      const agentId = activeRoster[0] || available[0]?.id || originals[0]?.id || 'codex';
+      const agentId = activeRoster[0] || available[0]?.id || originals[0]?.id || 'claude';
       const s1 = {
         id: uid('step'),
         kind: simpleQ ? 'chat' : 'execute',
@@ -724,7 +724,7 @@ export class Orchestrator {
       safety,
       requiresApproval: shouldRequireApproval(text, this.getSettings()) || !!options.requireApproval,
       notes: [
-        'CEO T3 coordinates real local CLI agents (Codex, Claude Code, Antigravity) and shadow clones.',
+        'CEO T3 coordinates real local CLI agents (Claude Code, Antigravity, OpenCode) and shadow clones.',
         available.length ? `${available.length} original agent(s) currently available.` : 'No original agents currently available; tasks will fail until a CLI is installed/detected.',
       ],
     };
@@ -733,14 +733,14 @@ export class Orchestrator {
   _auditFocusFor(agentId, index) {
     const base = this.registry.baseAgentId(agentId);
     if (base === 'claude') return { role: 'Architecture & Risk Audit', title: 'Audit architecture, design & risks', detail: 'System architecture, design patterns, data flow, edge cases, and security/safety risks.' };
-    if (base === 'codex') return { role: 'Code & Test Audit', title: 'Audit code quality & test coverage', detail: 'Source modules, API contracts, bugs, build/test scripts, and verification gaps.' };
+    if (base === 'opencode') return { role: 'Code & Test Audit', title: 'Audit code quality & test coverage', detail: 'Source modules, API contracts, bugs, build/test scripts, and verification gaps.' };
     if (base === 'agy') return { role: 'UI & Runtime Audit', title: 'Audit UI, runtime & integrations', detail: 'Frontend UX, runtime processes, CLI integrations, and end-to-end user workflows.' };
     return { role: `Audit Worker ${index + 1}`, title: `Audit slice ${index + 1}`, detail: 'Inspect codebase structure, constraints, and requirements.' };
   }
 
   _implRoleFor(agentId, index) {
     const base = this.registry.baseAgentId(agentId);
-    if (base === 'codex') return 'Core logic & tests';
+    if (base === 'opencode') return 'Core logic & tests';
     if (base === 'claude') return 'Architecture, backend & documentation';
     if (base === 'agy') return 'UI, live experience & integration';
     return `Implementation track ${index + 1}`;
@@ -758,12 +758,12 @@ export class Orchestrator {
     const t = text.toLowerCase();
     const picks = [];
     const has = (id) => pool.some(a => a.id === id);
-    if (/(review|audit|test|bug|fix|refactor|code)/.test(t) && has('codex')) picks.push('codex');
+    if (/(review|audit|test|bug|fix|refactor|code)/.test(t) && has('opencode')) picks.push('opencode');
     if (/(analy|plan|design|doc|explain|architect|research)/.test(t) && has('claude')) picks.push('claude');
     if (/(research|build|app|ui|prototype|browser|terminal)/.test(t) && has('agy')) picks.push('agy');
     if (picks.length === 0) {
       const idle = pool[0] || agents.find(a => this.registry.canAcceptWork(a));
-      picks.push(idle?.id || agents[0]?.id || 'codex');
+      picks.push(idle?.id || agents[0]?.id || 'claude');
     }
     return [...new Set(picks)].slice(0, 3);
   }
@@ -1446,7 +1446,7 @@ export class Orchestrator {
       const brainHint = uniqueTitles.length ? ` Shared Brain: ${uniqueTitles.map(t => `\`${t}\``).join(', ')}.` : '';
       const replyText = /^(thanks|thank\s+you|thx|ok|okay|cool|nice)/i.test(text)
         ? `Got it! Let me know when you're ready for the next task.`
-        : `Hi! Team ready: ${ready.length ? ready.join(', ') : 'no local CLIs detected'}.${brainHint} Share a task, mention \`@codex\` / \`@claude\` / \`@agy\`, or type \`/help\`.`;
+        : `Hi! Team ready: ${ready.length ? ready.join(', ') : 'no local CLIs detected'}.${brainHint} Share a task, mention \`@claude\` / \`@agy\` / \`@opencode\`, or type \`/help\`.`;
       this.postCollabMessage({
         session_id: sessionId,
         task_id: session.task_id,

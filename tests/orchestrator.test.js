@@ -25,12 +25,12 @@ test('planner creates parallel steps and requires approval for dangerous objecti
   registry.ensureOriginalAgents();
   const orch = new Orchestrator({ store, registry, settings: { maxClonesPerAgent: 5, maxParallelTasks: 3, taskTimeoutMs: 1000, requireCommandApproval: true, workspaceRoot: process.cwd() } });
 
-  const plan = orch.planObjective('Analyze architecture and review code', { mode: 'parallel', agentIds: ['codex','claude'] });
+  const plan = orch.planObjective('Analyze architecture and review code', { mode: 'parallel', agentIds: ['opencode','claude'] });
   assert.equal(plan.mode, 'parallel');
   assert.equal(plan.steps.filter(s => s.kind === 'execute').length, 2);
   assert.ok(plan.steps.some(s => s.kind === 'consolidate'));
 
-  const dangerous = orch.planObjective('please run rm -rf /', { mode: 'single', agentIds: ['codex'] });
+  const dangerous = orch.planObjective('please run rm -rf /', { mode: 'single', agentIds: ['opencode'] });
   assert.equal(dangerous.requiresApproval, true);
   assert.equal(dangerous.safety.safe, false);
 });

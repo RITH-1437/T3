@@ -112,7 +112,7 @@ export class BaseCLIAdapter {
     const loginArgs = this.getLoginArgs();
     const command = `${this.cliCommand} ${loginArgs.join(' ')}`;
 
-    // Interactive TUI / TTY logins (e.g. opencode auth login, clixad login) cannot run over piped stdio.
+    // Interactive TUI / TTY logins (e.g. opencode auth login) cannot run over piped stdio.
     // Never run a hidden non-TTY logout for interactive CLIs (it hangs TUI pickers like `opencode auth logout`).
     if (this.needsInteractiveTerminal() && process.platform === 'win32') {
       try {

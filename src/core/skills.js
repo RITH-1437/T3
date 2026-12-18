@@ -5,7 +5,7 @@ import { short } from './utils.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_SKILLS_DIR = path.resolve(__dirname, '../../skills');
-export const MAIN_AGENT_IDS = ['codex', 'claude', 'agy', 'opencode', 'clixad'];
+export const MAIN_AGENT_IDS = ['claude', 'agy', 'opencode'];
 
 function slugify(name) {
   return String(name || '')
@@ -108,8 +108,8 @@ export class SkillManager {
     return this.list().filter(s => {
       if (!s.enabled) return false;
       if (s.agents.includes(baseId) || s.agents.includes('*') || s.agents.includes('all')) return true;
-      // Universal built-in skills assigned to all 3 original CLIs also apply to newly added main providers (gemini, opencode)
-      return s.agents.includes('codex') && s.agents.includes('claude') && s.agents.includes('agy') && MAIN_AGENT_IDS.includes(baseId);
+      // Skills shared by Claude and Antigravity also apply to the other main agents (opencode).
+      return s.agents.includes('claude') && s.agents.includes('agy') && MAIN_AGENT_IDS.includes(baseId);
     });
   }
 

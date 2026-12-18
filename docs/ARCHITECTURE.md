@@ -8,7 +8,7 @@ T3 is a local-first Node.js application with a small HTTP+SSE server and a stati
 - 🗄️ **DB**: SQLite via built-in `node:sqlite` (`DatabaseSync`).
 - 🖥️ **UI**: static HTML/CSS/JS served by the same Node process.
 - 📡 **Realtime**: Server-Sent Events (`/api/events`) for live updates.
-- 🔌 **CLI integration**: adapter layer spawning real local CLIs (`codex`, `claude`, `agy`).
+- 🔌 **CLI integration**: adapter layer spawning real local CLIs (`claude`, `agy`, `opencode`).
 
 ## 🧩 Modules
 
@@ -26,9 +26,9 @@ T3 is a local-first Node.js application with a small HTTP+SSE server and a stati
 
 ### `src/adapters/` 🔌
 - `base.js` — shared adapter: detect/version/help probe, process spawn, timeout, output capture/redaction.
-- `codex.js` — Codex CLI adapter (`codex exec ...`).
 - `claude.js` — Claude Code adapter (`claude -p ...`).
-- `agy.js` — Antigravity adapter (`agy --print ...`).
+- `agy.js` — Antigravity adapter (`agy --print ...`, streamed via `stream-json`).
+- `opencode.js` — OpenCode adapter (`opencode run ...`).
 
 ### `src/db/` 🗄️
 - `db.js` — schema + migrations/columns.
@@ -59,11 +59,11 @@ flowchart TD
     T3 --> PLAN[📝 Plan: single / parallel / review]
     PLAN --> POL[🛡️ Safety & approval policy]
     POL --> REG[🤖 Agent Registry]
-    REG --> DET[🔌 Real CLI detection\ncodex / claude / agy]
+    REG --> DET[🔌 Real CLI detection\nclaude / agy / opencode]
     POL -->|optional| CLONE[👥 Spawn shadow clones]
     CLONE --> REG
     T3 --> RUN[▶️ Execute steps]
-    RUN --> C1[Codex CLI]
+    RUN --> C1[OpenCode CLI]
     RUN --> C2[Claude CLI]
     RUN --> C3[AGY CLI]
     C1 --> WS[📁 Project workspace]

@@ -2,14 +2,14 @@
 
 **One CEO. Multiple Minds. One Shared Brain.**
 
-T3 is a local-first AI agent command center that unifies **Codex CLI**, **Claude Code CLI**, and **Antigravity CLI** under one orchestration layer. It provides a shared second brain, shadow-clone parallelism, agent-to-agent communication, and a CEO orchestrator named **T3**.
+T3 is a local-first AI agent command center that unifies **Claude Code CLI**, **Antigravity CLI** and **OpenCode CLI** under one orchestration layer. It provides a shared second brain, shadow-clone parallelism, agent-to-agent communication, and a CEO orchestrator named **T3**.
 
 > ℹ️ **Status:** v0.3.0 — hardened local foundation. See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) and [`docs/ROADMAP.md`](docs/ROADMAP.md).
 
 ## ✨ What this MVP delivers
 
-- 🛰️ **Agent registry** — Codex, Claude Code, and Antigravity with real local CLI detection.
-- 🔌 **CLI adapter layer** — real process execution (`codex`, `claude`, `agy`), no fake "connected" state.
+- 🛰️ **Agent registry** — Claude Code, Antigravity, and OpenCode with real local CLI detection.
+- 🔌 **CLI adapter layer** — real process execution (`claude`, `agy`, `opencode`), no fake "connected" state.
 - 👥 **Shadow clones** — independent clone sessions per parent agent; assign tasks, monitor, stop independently.
 - 🧠 **Shared second brain** — persistent SQLite memory with categories, tags, source attribution, keyword search, dedupe, edit/delete, export/import.
 - 💬 **Communication bus** — structured agent/CEO messages with task context and audit trail.
@@ -39,7 +39,7 @@ Shadow clones are told they are clones of their parent (work only your step, don
 
 ### ✅ Prerequisites
 - 🟢 Node.js >= 22.5 (uses built-in `node:sqlite`)
-- 🔌 Optional local CLIs: `codex`, `claude`, `agy` (T3 detects what is installed)
+- 🔌 Optional local CLIs: `claude`, `agy`, `opencode` (T3 detects what is installed)
 
 ### ▶️ Run
 
@@ -75,7 +75,7 @@ Copy `.env.example` to `.env` (optional). All settings can also be edited in the
 | `T3_TASK_TIMEOUT_MS` | ⏱️ Per-run timeout | `300000` |
 | `T3_LOG_LEVEL` | 🐞 Debug Console minimum level (`debug\|info\|warn\|error`); editable in Settings | `info` |
 | `T3_AGENT_WRITE_ACCESS` | ✍️ Let implementation steps edit files | `true` |
-| `T3_AGENT_FULL_ACCESS` | 🔓 Every step runs any command with no permission prompts or sandbox (Claude `bypassPermissions`, Codex `danger-full-access`, Antigravity `accept-edits`) | `false` |
+| `T3_AGENT_FULL_ACCESS` | 🔓 Every step runs any command with no permission prompts or sandbox (Claude `bypassPermissions`, Antigravity `accept-edits`, OpenCode `--auto`) | `false` |
 | `T3_HOST` | 🌐 Bind address | `127.0.0.1` |
 | `T3_AUTH_TOKEN` | 🔑 Required when `T3_HOST` is not loopback | empty |
 | `T3_ALLOWED_HOSTS` | 🧭 Extra hostnames accepted in the `Host` header | empty |
@@ -94,8 +94,8 @@ Copy `.env.example` to `.env` (optional). All settings can also be edited in the
 
 | Agent | Local CLI | MVP integration | Status rule |
 |---|---|---|---|
-| Codex | `codex` | `codex exec --skip-git-repo-check --sandbox read-only\|workspace-write -` (prompt on stdin) | ✅ Real detection only |
 | Claude Code | `claude` | `claude -p --output-format stream-json --verbose --include-partial-messages [--permission-mode acceptEdits\|bypassPermissions]` (prompt on stdin; the reply and `▸ Tool: …` lines stream live into the chat's thinking bubble) | ✅ Real detection only |
+| OpenCode | `opencode` | `opencode run --archived [--auto]` (prompt on stdin; `--auto` for write/full steps) | ✅ Real detection only |
 | Antigravity | `agy` | `agy [--mode accept-edits] --output-format stream-json --disable-slash-commands --print=<prompt>` (reply streams live; read-only steps are enforced by the `t3-readonly` hook) | ✅ Real detection + live ping |
 
 Write permission is only granted to implementation/delegation steps, and only while `T3_AGENT_WRITE_ACCESS` is on. Audit, review and Q&A steps run read-only. Detection results are cached for 60 s; **Re-detect** refreshes them.
@@ -125,7 +125,7 @@ Write permission is only granted to implementation/delegation steps, and only wh
 src/
   server/        # 🌐 HTTP + SSE server, API routes
   core/          # 🎯 orchestrator, registry, clones, tasks, bus, policy
-  adapters/      # 🔌 CLI adapters (codex/claude/agy) + base
+  adapters/      # 🔌 CLI adapters (claude/agy/opencode) + base
   db/            # 🗄️ SQLite schema and data access
 public/          # 🖥️ Command Center UI
 tests/           # 🧪 node:test tests

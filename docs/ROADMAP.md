@@ -32,7 +32,7 @@ timeline
     title T3 Delivery Timeline
     ✅ P0 · MVP
       : 🟢 Node.js + SQLite
-      : 🟢 CLI detect (codex / claude / agy)
+      : 🟢 CLI detect (claude / agy / opencode)
       : 🟢 Agent registry + shadow clones
       : 🟢 Shared brain + secret guard
       : 🟢 Planner + execution (single / parallel / review)

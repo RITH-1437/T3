@@ -9,9 +9,9 @@
 ## 🔌 CLI shows offline
 
 - 🔎 Confirm the binary is on PATH:
-  - `codex --help`
   - `claude --help`
   - `agy --help`
+  - `opencode --help`
 - 🪟 On Windows, T3 resolves `.ps1/.cmd` shims. If detection still fails, open a new terminal after install so PATH refreshes.
 - 🔄 Use **Agent Fleet -> Re-detect CLIs**.
 
@@ -23,9 +23,9 @@
 
 ## 🔐 Auth issues
 
-- 🤖 Codex: run `codex login` (or your configured auth flow).
 - 🟠 Claude: run `claude` and complete login/config as required.
-- 🟣 AGY: run `agy login` / `agy auth status` as supported by your install.
+- 🟣 AGY: run `agy login` / `agy login --status`.
+- 🟢 OpenCode: run `opencode auth login` in an interactive terminal.
 
 ## 🧼 Memory write rejected
 

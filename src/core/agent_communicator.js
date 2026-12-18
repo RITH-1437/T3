@@ -7,15 +7,13 @@ export const CONCISE_REPLY_RULE = [
   '- State only concrete answers, changes made, exact file paths, or verification results.',
 ].join('\n');
 
-/** Strip ANSI noise, Clixad credit footers, excessive blank lines, and empty filler openers from CLI agent output. */
+/** Strip ANSI noise, excessive blank lines, and empty filler openers from CLI agent output. */
 export function cleanAgentReply(text) {
   if (!text) return '';
   let s = String(text)
     // Strip ANSI escape sequences if any CLI ignored NO_COLOR
     .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '')
     .replace(/\r\n/g, '\n')
-    // Strip Clixad trailing credit/step banner
-    .replace(/\n?\s*\[(?:free|paid)[^\]]*credits[^\]]*step\(s\)\]\s*$/i, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
   // Drop purely conversational filler opener lines when real content follows
@@ -38,7 +36,7 @@ export function stripDirectiveLines(text) {
  * Supported tags (case-insensitive, one per line):
  *   [FINDING] text  or  [FINDING: security] text
  *   [QUESTION @claude] text
- *   [DELEGATE @codex] text
+ *   [DELEGATE @opencode] text
  *   [DECISION] text
  *   [MEMORY] title :: content  or  [MEMORY: codebase_understanding] title :: content
  *   [TEST: PASS] summary  or  [TEST: FAIL] summary
@@ -83,7 +81,7 @@ export function parseAgentDirectives(outputText) {
 }
 
 /**
- * Resolve human @mentions like "@codex", "@claude-1", "@agy", "@t3" against known agents.
+ * Resolve human @mentions like "@opencode", "@claude-1", "@agy", "@t3" against known agents.
  */
 export function resolveTargetMention(text, agents = []) {
   const m = String(text || '').trim().match(/^@([a-zA-Z0-9_-]+)\b\s*([\s\S]*)$/);

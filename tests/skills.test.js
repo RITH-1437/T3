@@ -10,7 +10,7 @@ test('built-in and imported skills are loaded (>=30 skills) and assigned to all 
   const all = sm.list();
   assert.ok(all.length >= 30, `expected >= 30 skills, got ${all.length}`);
 
-  for (const agentId of ['codex', 'claude', 'agy', 'codex-1', 'claude-2', 'agy-1']) {
+  for (const agentId of ['opencode', 'claude', 'agy', 'opencode-1', 'claude-2', 'agy-1']) {
     const assigned = sm.forAgent(agentId);
     assert.equal(assigned.length, all.length, `${agentId} should have all ${all.length} skills`);
     assert.ok(assigned.some(s => s.id === 'frontend-design'));
@@ -29,12 +29,12 @@ test('SkillManager CRUD: create, update, filter by agent, and delete custom skil
     const created = sm.save({
       name: 't3-api-checks',
       description: 'Verify REST endpoints',
-      agents: ['codex', 'claude'],
+      agents: ['opencode', 'claude'],
       content: '- Validate HTTP status codes and JSON schemas.',
     });
     assert.equal(created.id, 't3-api-checks');
-    assert.deepEqual(created.agents, ['codex', 'claude']);
-    assert.equal(sm.forAgent('codex').length, 1);
+    assert.deepEqual(created.agents, ['opencode', 'claude']);
+    assert.equal(sm.forAgent('opencode').length, 1);
     assert.equal(sm.forAgent('claude').length, 1);
     assert.equal(sm.forAgent('agy').length, 0);
 
@@ -42,7 +42,7 @@ test('SkillManager CRUD: create, update, filter by agent, and delete custom skil
       id: 't3-api-checks',
       name: 't3-api-checks',
       description: 'Verify REST endpoints across all agents',
-      agents: ['codex', 'claude', 'agy'],
+      agents: ['opencode', 'claude', 'agy'],
       content: '- Validate status codes, headers, and JSON schemas.',
     });
     assert.equal(sm.forAgent('agy').length, 1);

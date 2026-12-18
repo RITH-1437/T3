@@ -158,7 +158,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     if (id === 't3') return '#84cc16';
     if (id === 'user') return '#0ea5e9';
     const base = String(id || '').split('-')[0];
-    const map = { codex: '#10a37f', claude: '#d97757', agy: '#4285f4', gemini: '#1a73e8', opencode: '#16a34a', clixad: '#a855f7' };
+    const map = { claude: '#d97757', agy: '#4285f4', gemini: '#1a73e8', opencode: '#16a34a' };
     return map[base] || '#71717a';
   }
 
@@ -535,7 +535,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       if (backBtn) backBtn.hidden = true;
       if (composerInput) {
         composerInput.placeholder = collab.activeSession && !collab.composerNewMode
-          ? 'Message team, redirect CEO T3, or @codex / @claude / @agy directly...'
+          ? 'Message team, redirect CEO T3, or @claude / @agy / @opencode directly...'
           : 'Describe your task for CEO T3... (Enter to launch, Shift+Enter for newline)';
       }
       if (submitBtn) submitBtn.textContent = (collab.activeSession && !collab.composerNewMode) ? 'Send' : 'Launch Team';
@@ -555,7 +555,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         <div class="collab-welcome">
           <div class="welcome-badge">CEO T3 LIVE COLLABORATION WORKSPACE</div>
           <h3>One task. An entire live AI engineering team.</h3>
-          <p>Submit a task below and CEO T3 will analyze it, recall Shared Second Brain knowledge, assign Codex, Claude Code, Antigravity, and shadow clones to audit, implement, cross-review, and test collaboratively in real time.</p>
+          <p>Submit a task below and CEO T3 will analyze it, recall Shared Second Brain knowledge, assign Claude Code, Antigravity, OpenCode, and shadow clones to audit, implement, cross-review, and test collaboratively in real time.</p>
           <div class="welcome-prompts">
             <button type="button" class="template-chip" data-collab-tpl="Audit this repository, identify concrete bugs or architecture gaps, implement safe fixes, run tests, and summarize the verified outcome.">Full Audit + Fix + Test</button>
             <button type="button" class="template-chip" data-collab-tpl="Analyze the codebase architecture in parallel across agents, document key modules and risks, and save reusable findings to Shared Brain.">Parallel Architecture Audit</button>
@@ -1348,7 +1348,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     $('collabQuickCloneBtn')?.addEventListener('click', async () => {
       try {
         const originals = (getState().agents || []).filter(a => a.type === 'original' && a.status !== 'offline');
-        const parent = originals[0]?.id || 'codex';
+        const parent = originals[0]?.id || 'claude';
         const c = await api('/api/clones', { method: 'POST', body: JSON.stringify({ parentId: parent }) });
         notify(`Spawned shadow clone ${c.name}.`, 'ok');
         onGlobalRefresh?.({ event: 'agent:update' });
@@ -1542,7 +1542,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       const argCmd = getArgCommand(val);
       if (argCmd) {
         if (!/<|\[/.test(argCmd.usage)) { hideCmdPalette(); return; }
-        const mentionsAgent = /@agent|codex\|claude/.test(argCmd.usage);
+        const mentionsAgent = /@agent|claude\|agy/.test(argCmd.usage);
         pal.innerHTML = `
           <div class="cmd-hint">
             <span class="cmd-usage">${esc(argCmd.usage)}</span>

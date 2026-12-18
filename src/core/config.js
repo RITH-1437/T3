@@ -9,10 +9,10 @@ export function createDefaultSettings(env = process.env) {
     maxParallelTasks: Number(env.T3_MAX_PARALLEL_TASKS || 3),
     taskTimeoutMs: Number(env.T3_TASK_TIMEOUT_MS || 300000),
     logLevel: env.T3_LOG_LEVEL || 'info',
-    // Let write-capable steps edit files (claude acceptEdits / codex workspace-write / agy accept-edits).
+    // Let write-capable steps edit files (claude acceptEdits / opencode --auto / agy accept-edits).
     agentWriteAccess: String(env.T3_AGENT_WRITE_ACCESS ?? 'true') !== 'false',
     // Full access: every step runs with no permission prompts or sandbox (Claude bypassPermissions,
-    // Codex danger-full-access). Off by default.
+    // OpenCode --auto). Off by default.
     agentFullAccess: String(env.T3_AGENT_FULL_ACCESS ?? 'false') === 'true',
     // Required when listening on a non-loopback host. Open http://host:port/?token=<value> once to sign in.
     authToken: env.T3_AUTH_TOKEN || '',
@@ -26,14 +26,6 @@ export function createDefaultSettings(env = process.env) {
 }
 
 export const AGENT_DEFINITIONS = [
-  {
-    id: 'codex',
-    name: 'Codex',
-    provider: 'OpenAI Codex CLI',
-    cliCommand: 'codex',
-    capabilities: ['code', 'refactor', 'review', 'tests', 'explain'],
-    color: '#10a37f',
-  },
   {
     id: 'claude',
     name: 'Claude Code',
@@ -57,13 +49,5 @@ export const AGENT_DEFINITIONS = [
     cliCommand: 'opencode',
     capabilities: ['code', 'refactor', 'review', 'tests', 'terminal'],
     color: '#16a34a',
-  },
-  {
-    id: 'clixad',
-    name: 'Clixad Free',
-    provider: 'Clixad Free CLI',
-    cliCommand: 'clixad',
-    capabilities: ['code', 'explain', 'review', 'research', 'free'],
-    color: '#a855f7',
   },
 ];

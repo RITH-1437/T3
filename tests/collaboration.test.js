@@ -89,24 +89,24 @@ async function waitFor(predicate, timeoutMs = 12000, intervalMs = 60) {
 }
 
 test('full multi-agent collaboration: parallel audit, Q&A, real file diffs, cross-review, and Shared Brain', async () => {
-  const codexScript = `
+  const opencodeScript = `
     const fs = require('fs');
     let input = '';
     process.stdin.on('data', d => input += d);
     process.stdin.on('end', () => {
       if (input.includes('Phase: audit')) {
-        console.log('Codex auditing source tree...');
+        console.log('OpenCode auditing source tree...');
         console.log('[FINDING: code] Found missing utility helper module.');
         console.log('[QUESTION @claude] Should we export ESM named helpers?');
       } else if (input.includes('Phase: implement')) {
-        console.log('Codex implementing helper.js...');
+        console.log('OpenCode implementing helper.js...');
         fs.writeFileSync('helper.js', 'export const add = (a, b) => a + b;\\n');
         console.log('[DECISION] Created ESM helper.js with add().');
       } else if (input.includes('Phase: review')) {
-        console.log('Codex running verification...');
+        console.log('OpenCode running verification...');
         console.log('[TEST: PASS] Verified helper.js and project files.');
       } else {
-        console.log('Codex direct reply: acknowledged.');
+        console.log('OpenCode direct reply: acknowledged.');
       }
     });
   `;
@@ -117,7 +117,7 @@ test('full multi-agent collaboration: parallel audit, Q&A, real file diffs, cros
     process.stdin.on('data', d => input += d);
     process.stdin.on('end', () => {
       if (input.includes('asked you a question')) {
-        console.log('Claude answering Codex: Yes, use clean ESM named exports.');
+        console.log('Claude answering OpenCode: Yes, use clean ESM named exports.');
       } else if (input.includes('Phase: audit')) {
         console.log('Claude auditing architecture...');
         console.log('[MEMORY: codebase_understanding] Module format :: Project uses native ESM modules.');
@@ -141,7 +141,7 @@ test('full multi-agent collaboration: parallel audit, Q&A, real file diffs, cros
     });
   `;
 
-  const { store, orchestrator, workspace } = makeHarness({ codex: codexScript, claude: claudeScript, agy: agyScript });
+  const { store, orchestrator, workspace } = makeHarness({ opencode: opencodeScript, claude: claudeScript, agy: agyScript });
   // Seed a prior Shared Brain memory to verify recall
   const priorMem = store.createMemory({
     category: 'codebase_understanding',
@@ -154,7 +154,7 @@ test('full multi-agent collaboration: parallel audit, Q&A, real file diffs, cros
   const { session, task } = await orchestrator.startCollabSession({
     objective: 'Audit repo, add ESM helper module, cross-review and test',
     mode: 'collaborative',
-    agentIds: ['codex', 'claude'],
+    agentIds: ['opencode', 'claude'],
     workspace,
     autoRun: true,
   });
@@ -168,14 +168,14 @@ test('full multi-agent collaboration: parallel audit, Q&A, real file diffs, cros
   }, 15000);
 
   assert.equal(doneSession.status, 'completed', `Expected completed, got ${doneSession.status}: ${doneSession.error_text}`);
-  assert.ok(fs.existsSync(path.join(workspace, 'helper.js')), 'Codex should have created helper.js');
+  assert.ok(fs.existsSync(path.join(workspace, 'helper.js')), 'OpenCode should have created helper.js');
   assert.ok(fs.existsSync(path.join(workspace, 'DESIGN.md')), 'Claude should have created DESIGN.md');
 
   const msgs = store.listCollabMessages({ session_id: session.id, limit: 200 });
   assert.ok(msgs.some(m => m.kind === 'plan'), 'CEO T3 plan message posted');
   assert.ok(msgs.some(m => m.kind === 'finding'), 'Structured [FINDING] posted to team chat');
-  assert.ok(msgs.some(m => m.kind === 'question' && m.from_agent_id === 'codex' && m.to_agent_id === 'claude'), 'Agent-to-agent question posted');
-  assert.ok(msgs.some(m => m.kind === 'answer' && m.from_agent_id === 'claude' && m.to_agent_id === 'codex'), 'Agent-to-agent answer executed via real CLI');
+  assert.ok(msgs.some(m => m.kind === 'question' && m.from_agent_id === 'opencode' && m.to_agent_id === 'claude'), 'Agent-to-agent question posted');
+  assert.ok(msgs.some(m => m.kind === 'answer' && m.from_agent_id === 'claude' && m.to_agent_id === 'opencode'), 'Agent-to-agent answer executed via real CLI');
   assert.ok(msgs.some(m => m.kind === 'decision'), 'Structured [DECISION] posted');
   assert.ok(msgs.some(m => m.kind === 'summary'), 'CEO T3 final summary posted');
 
@@ -195,14 +195,14 @@ test('full multi-agent collaboration: parallel audit, Q&A, real file diffs, cros
 });
 
 test('git worktree isolation merges clean parallel edits and flags overlapping file conflicts', async () => {
-  const codexScript = `
+  const opencodeScript = `
     const fs = require('fs');
     let input = '';
     process.stdin.on('data', d => input += d);
     process.stdin.on('end', () => {
-      fs.writeFileSync('codex_only.txt', 'from codex\\n');
-      fs.writeFileSync('shared.txt', 'codex version\\n');
-      console.log('Codex wrote codex_only.txt and shared.txt');
+      fs.writeFileSync('opencode_only.txt', 'from opencode\\n');
+      fs.writeFileSync('shared.txt', 'opencode version\\n');
+      console.log('OpenCode wrote opencode_only.txt and shared.txt');
     });
   `;
   const claudeScript = `
@@ -218,7 +218,7 @@ test('git worktree isolation merges clean parallel edits and flags overlapping f
     });
   `;
 
-  const { store, orchestrator, workspace } = makeHarness({ codex: codexScript, claude: claudeScript, agy: codexScript });
+  const { store, orchestrator, workspace } = makeHarness({ opencode: opencodeScript, claude: claudeScript, agy: opencodeScript });
 
   // Initialize git repo with initial commit so WorkspaceGuard uses real git worktrees
   spawnSync('git', ['init'], { cwd: workspace, windowsHide: true });
@@ -231,7 +231,7 @@ test('git worktree isolation merges clean parallel edits and flags overlapping f
   const { session } = await orchestrator.startCollabSession({
     objective: 'Parallel isolated edits test',
     mode: 'parallel',
-    agentIds: ['codex', 'claude'],
+    agentIds: ['opencode', 'claude'],
     workspace,
     autoRun: true,
   });
@@ -242,7 +242,7 @@ test('git worktree isolation merges clean parallel edits and flags overlapping f
   }, 15000);
 
   assert.equal(doneSession.status, 'completed');
-  assert.ok(fs.existsSync(path.join(workspace, 'codex_only.txt')), 'Non-conflicting codex file merged');
+  assert.ok(fs.existsSync(path.join(workspace, 'opencode_only.txt')), 'Non-conflicting opencode file merged');
   assert.ok(fs.existsSync(path.join(workspace, 'claude_only.txt')), 'Non-conflicting claude file merged');
 
   const msgs = store.listCollabMessages({ session_id: session.id, limit: 100 });
@@ -261,13 +261,13 @@ test('human controls: approval gate, pause/resume, live redirect, and real proce
     });
   `;
 
-  const { store, orchestrator, workspace } = makeHarness({ codex: slowScript, claude: slowScript, agy: slowScript });
+  const { store, orchestrator, workspace } = makeHarness({ opencode: slowScript, claude: slowScript, agy: slowScript });
 
   // 1. Approval gate + redirect before approve
   const gated = await orchestrator.startCollabSession({
     objective: 'Careful migration task',
     mode: 'review',
-    agentIds: ['codex', 'claude'],
+    agentIds: ['opencode', 'claude'],
     requireApproval: true,
     workspace,
     autoRun: true,
@@ -294,7 +294,7 @@ test('human controls: approval gate, pause/resume, live redirect, and real proce
   const longSess = await orchestrator.startCollabSession({
     objective: 'LONG_SLEEP_TEST cancellation check',
     mode: 'single',
-    agentIds: ['codex'],
+    agentIds: ['opencode'],
     workspace,
     autoRun: true,
   });
@@ -304,7 +304,7 @@ test('human controls: approval gate, pause/resume, live redirect, and real proce
   orchestrator.stopSession(longSess.session.id, 'User pressed Stop All');
   const stoppedSess = await waitFor(() => {
     const s = store.getSession(longSess.session.id);
-    const ag = store.getAgent('codex');
+    const ag = store.getAgent('opencode');
     return s.status === 'cancelled' && ag.status !== 'busy' ? s : null;
   }, 5000);
   const elapsed = Date.now() - t0;
@@ -323,7 +323,7 @@ test('WebSocket live streaming, individual agent chat API, workspace preview sec
     });
   `;
 
-  const { store, registry, orchestrator, settings, workspace } = makeHarness({ codex: fastScript, claude: fastScript, agy: fastScript });
+  const { store, registry, orchestrator, settings, workspace } = makeHarness({ opencode: fastScript, claude: fastScript, agy: fastScript });
   const server = createServer({ store, registry, orchestrator, settings });
 
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
@@ -346,7 +346,7 @@ test('WebSocket live streaming, individual agent chat API, workspace preview sec
     const createRes = await fetch(`${baseUrl}/api/sessions`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ objective: 'Create HTML preview', mode: 'single', agentIds: ['codex'], workspace }),
+      body: JSON.stringify({ objective: 'Create HTML preview', mode: 'single', agentIds: ['opencode'], workspace }),
     });
     assert.equal(createRes.status, 201);
     const { session } = await createRes.json();
@@ -359,15 +359,15 @@ test('WebSocket live streaming, individual agent chat API, workspace preview sec
     const dmRes = await fetch(`${baseUrl}/api/sessions/${encodeURIComponent(session.id)}/messages`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ channel: 'agent:codex', content: 'Say hello in your direct channel' }),
+      body: JSON.stringify({ channel: 'agent:opencode', content: 'Say hello in your direct channel' }),
     });
     assert.equal(dmRes.status, 201);
     const dmData = await dmRes.json();
-    assert.equal(dmData.dispatchedTo, 'codex');
+    assert.equal(dmData.dispatchedTo, 'opencode');
 
     await waitFor(() => {
-      const msgs = store.listCollabMessages({ session_id: session.id, channel: 'agent:codex' });
-      return msgs.some(m => m.from_agent_id === 'codex' && m.content.includes('STREAM_CHUNK_HELLO_WS'));
+      const msgs = store.listCollabMessages({ session_id: session.id, channel: 'agent:opencode' });
+      return msgs.some(m => m.from_agent_id === 'opencode' && m.content.includes('STREAM_CHUNK_HELLO_WS'));
     }, 10000);
 
     // Safe workspace file preview + traversal block
@@ -381,11 +381,11 @@ test('WebSocket live streaming, individual agent chat API, workspace preview sec
 
     // Test startup crash recovery
     const stuck = store.createSession({ objective: 'Stuck before restart', status: 'running' });
-    store.updateAgentStatus('codex', 'busy', { current_task: 'stuck', progress: 50 });
+    store.updateAgentStatus('opencode', 'busy', { current_task: 'stuck', progress: 50 });
     const rec = store.recoverInterruptedWork();
     assert.ok(rec.sessions >= 1);
     assert.equal(store.getSession(stuck.id).status, 'failed');
-    assert.equal(store.getAgent('codex').status, 'idle');
+    assert.equal(store.getAgent('opencode').status, 'idle');
   } finally {
     ws.close();
     await new Promise(resolve => server.close(resolve));

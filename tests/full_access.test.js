@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ClaudeAdapter } from '../src/adapters/claude.js';
-import { CodexAdapter } from '../src/adapters/codex.js';
 import { AgyAdapter } from '../src/adapters/agy.js';
+import { OpenCodeAdapter } from '../src/adapters/opencode.js';
 import { Orchestrator } from '../src/core/orchestrator.js';
 import { createDefaultSettings } from '../src/core/config.js';
 
@@ -12,8 +12,8 @@ test('full access maps to each CLI\'s no-prompt mode', () => {
   const claude = new ClaudeAdapter({ id: 'claude', cliCommand: 'claude' }).buildRunArgs('x', { permission: 'full' }).args;
   assert.equal(flag(claude, '--permission-mode'), 'bypassPermissions');
 
-  const codex = new CodexAdapter({ id: 'codex', cliCommand: 'codex' }).buildRunArgs('x', { permission: 'full' }).args;
-  assert.equal(flag(codex, '--sandbox'), 'danger-full-access');
+  const oc = new OpenCodeAdapter({ id: 'opencode', cliCommand: 'opencode' }).buildRunArgs('x', { permission: 'full' }).args;
+  assert.ok(oc.includes('--auto'));
 
   const agy = new AgyAdapter({ id: 'agy', cliCommand: 'agy' }).buildRunArgs('x', { permission: 'full' }).args;
   assert.deepEqual(agy.slice(0, 2), ['--mode', 'accept-edits']);

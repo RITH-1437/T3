@@ -17,7 +17,7 @@ function setup() {
   const archiveStore = new ContextArchiveStore(path.join(tmp, 'arch.db'));
   const registry = new AgentRegistry(store, { skillManager: new SkillManager(path.join(tmp, 'skills')) });
   store.upsertAgent({
-    id: 'codex', name: 'Codex', type: 'original', provider: 'OpenAI', cli_command: 'codex',
+    id: 'opencode', name: 'OpenCode', type: 'original', provider: 'OpenAI', cli_command: 'opencode',
     status: 'idle', capabilities: ['code'], config: {}, auth_status: 'authenticated',
   });
   const orchestrator = new Orchestrator({
@@ -37,10 +37,10 @@ test('deleting a task removes its history and keeps linked sessions and retries'
     const task = store.createTask({ objective: 'Old work', status: 'completed', session_id: session.id });
     store.updateSession(session.id, { task_id: task.id });
     const retry = store.createTask({ objective: 'Retry of old work', status: 'failed', parent_task_id: task.id });
-    const run = store.createRun({ task_id: task.id, agent_id: 'codex', status: 'completed', session_id: session.id });
-    store.appendRunLog({ run_id: run.id, task_id: task.id, agent_id: 'codex', chunk: 'log line' });
+    const run = store.createRun({ task_id: task.id, agent_id: 'opencode', status: 'completed', session_id: session.id });
+    store.appendRunLog({ run_id: run.id, task_id: task.id, agent_id: 'opencode', chunk: 'log line' });
     store.recordWorkspaceChange({ task_id: task.id, run_id: run.id, file_path: 'a.txt' });
-    store.createMessage({ from_agent_id: 't3', to_agent_id: 'codex', task_id: task.id, content: 'handoff' });
+    store.createMessage({ from_agent_id: 't3', to_agent_id: 'opencode', task_id: task.id, content: 'handoff' });
     store.createCollabMessage({ session_id: session.id, task_id: task.id, from_agent_id: 'user', content: 'hello' });
 
     const res = orchestrator.deleteTask(task.id);
@@ -73,7 +73,7 @@ test('active tasks cannot be deleted; unknown tasks are 404', () => {
 
     // A finished task whose agent process is still registered as running is also protected.
     const finishing = store.createTask({ objective: 'Wrapping up', status: 'completed' });
-    orchestrator.activeRuns.set('run_x', { taskId: finishing.id, agentId: 'codex' });
+    orchestrator.activeRuns.set('run_x', { taskId: finishing.id, agentId: 'opencode' });
     assert.throws(() => orchestrator.deleteTask(finishing.id), err => err.status === 409);
     orchestrator.activeRuns.delete('run_x');
     assert.equal(orchestrator.deleteTask(finishing.id).deleted, true);
@@ -109,8 +109,8 @@ test('deleting a session removes its chat, runs, logs, tasks and archives', () =
     const session = store.createSession({ objective: 'Throwaway chat', mode: 'collaborative', status: 'completed' });
     const task = store.createTask({ objective: 'Throwaway chat', status: 'completed', session_id: session.id });
     store.updateSession(session.id, { task_id: task.id });
-    const run = store.createRun({ task_id: task.id, agent_id: 'codex', status: 'completed', session_id: session.id });
-    store.appendRunLog({ run_id: run.id, task_id: task.id, session_id: session.id, agent_id: 'codex', chunk: 'log' });
+    const run = store.createRun({ task_id: task.id, agent_id: 'opencode', status: 'completed', session_id: session.id });
+    store.appendRunLog({ run_id: run.id, task_id: task.id, session_id: session.id, agent_id: 'opencode', chunk: 'log' });
     store.recordWorkspaceChange({ session_id: session.id, task_id: task.id, run_id: run.id, file_path: 'a.txt' });
     store.createCollabMessage({ session_id: session.id, task_id: task.id, from_agent_id: 'user', content: 'hi' });
     orchestrator.archiveStore.importContext({ session_id: session.id, messages: [{ content: 'old' }] });
@@ -140,7 +140,7 @@ test('running sessions are protected; bulk clear keeps them; rename trims', () =
     assert.throws(() => orchestrator.deleteSession('sess_missing'), err => err.status === 404);
 
     // A finished session with a follow-up turn still running is protected too.
-    orchestrator.activeRuns.set('run_y', { sessionId: done.id, agentId: 'codex' });
+    orchestrator.activeRuns.set('run_y', { sessionId: done.id, agentId: 'opencode' });
     assert.throws(() => orchestrator.deleteSession(done.id), err => err.status === 409);
     orchestrator.activeRuns.delete('run_y');
 

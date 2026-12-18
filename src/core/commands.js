@@ -12,15 +12,15 @@ export const CONTROL_COMMANDS = [
   { name: 'stop', usage: '/stop [@agent | reason]', description: 'Stop active session or a specific @agent' },
   { name: 'approve', usage: '/approve', description: 'Approve and run a session awaiting approval' },
   { name: 'redirect', usage: '/redirect [@agent] <instruction>', description: 'Redirect CEO T3 or a specific agent live' },
-  { name: 'clone', usage: '/clone [codex|claude|agy]', description: 'Spawn a shadow clone worker' },
+  { name: 'clone', usage: '/clone [claude|agy|opencode]', description: 'Spawn a shadow clone worker' },
   { name: 'compact', usage: '/compact', description: 'Archive context to Archive Port (7434) and clear live chat' },
   { name: 'clear', usage: '/clear', description: 'Alias for /compact (archive & clear live context)' },
   { name: 'remember', usage: '/remember <title> :: <content>', description: 'Save a fact or rule to Shared Second Brain' },
-  { name: 'test', usage: '/test [codex|claude|agy|opencode|clixad]', description: 'Ping real agent CLI(s) to verify connectivity & auth' },
-  { name: 'login', usage: '/login <codex|claude|agy|opencode|clixad>', description: 'Start official OAuth browser sign-in for an agent CLI' },
+  { name: 'test', usage: '/test [claude|agy|opencode]', description: 'Ping real agent CLI(s) to verify connectivity & auth' },
+  { name: 'login', usage: '/login <claude|agy|opencode>', description: 'Start official OAuth browser sign-in for an agent CLI' },
   { name: 'model', usage: '/model <agent> <model|default>', description: 'Set or reset a CLI model override for an agent' },
-  { name: 'skills', usage: '/skills [codex|claude|agy]', description: 'List active skills assigned to main agents' },
-  { name: 'skill', usage: '/skill <name> :: <instructions>', description: 'Create a new skill for all main agents (Codex, Claude, Antigravity)' },
+  { name: 'skills', usage: '/skills [claude|agy|opencode]', description: 'List active skills assigned to main agents' },
+  { name: 'skill', usage: '/skill <name> :: <instructions>', description: 'Create a new skill for all main agents (Claude Code, Antigravity, OpenCode)' },
   { name: 'theme', usage: '/theme [obsidian|midnight|carbon|light] [diff <github|high-contrast|colorblind|minimal>]', description: 'Switch UI color theme and diff code palette' },
   { name: 'mcp', usage: '/mcp [connect <id>]', description: 'List configured MCP servers or connect one to discover tools' },
 ];
@@ -321,7 +321,7 @@ export async function executeControlCommand(orchestrator, rawText, { sessionId =
   if (name === 'clone') {
     const originals = agents.filter(a => a.type === 'original');
     const requestedId = argsText ? resolveAgentId(argsText.split(/\s+/)[0], originals) : (originals.find(a => a.status !== 'offline')?.id || originals[0]?.id);
-    if (!requestedId) return reply(false, `Unknown parent agent: \`${argsText}\`. Use codex, claude, or agy.`);
+    if (!requestedId) return reply(false, `Unknown parent agent: \`${argsText}\`. Use claude, agy, or opencode.`);
     const clone = orchestrator.registry.createClone(requestedId, { maxClonesPerAgent: orchestrator.getSettings().maxClonesPerAgent });
     orchestrator.audit('user', 'clone.created', 'agent', clone.id, { parentId: requestedId, via: '/clone' });
     return reply(true, `Spawned shadow clone **${clone.name}** (\`@${clone.id}\`) from \`${requestedId}\`.`, { clone });
@@ -369,7 +369,7 @@ export async function executeControlCommand(orchestrator, rawText, { sessionId =
   }
 
   if (name === 'login') {
-    if (!argsText) return reply(false, 'Usage: `/login <codex|claude|agy|opencode|clixad>`');
+    if (!argsText) return reply(false, 'Usage: `/login <claude|agy|opencode>`');
     const originals = agents.filter(a => a.type === 'original');
     const targetId = resolveAgentId(argsText.split(/\s+/)[0], originals);
     if (!targetId) return reply(false, `Agent not found: \`${argsText}\`.`);
@@ -383,7 +383,7 @@ export async function executeControlCommand(orchestrator, rawText, { sessionId =
 
   if (name === 'model') {
     const parts = argsText.split(/\s+/).filter(Boolean);
-    if (parts.length < 2) return reply(false, 'Usage: `/model <codex|claude|agy> <model-name|default>`');
+    if (parts.length < 2) return reply(false, 'Usage: `/model <claude|agy|opencode> <model-name|default>`');
     const targetId = resolveAgentId(parts[0], agents);
     if (!targetId) return reply(false, `Agent not found: \`${parts[0]}\`.`);
     const nextModel = parts[1].toLowerCase() === 'default' || parts[1].toLowerCase() === 'none' ? null : parts[1];
@@ -429,7 +429,7 @@ export async function executeControlCommand(orchestrator, rawText, { sessionId =
     const saved = orchestrator.registry.skillManager.save({
       name: skillName,
       description: short(content, 90),
-      agents: ['codex', 'claude', 'agy'],
+      agents: ['claude', 'agy', 'opencode'],
       enabled: true,
       content,
     });

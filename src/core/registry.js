@@ -1,8 +1,6 @@
-import { CodexAdapter } from '../adapters/codex.js';
 import { ClaudeAdapter } from '../adapters/claude.js';
 import { AgyAdapter } from '../adapters/agy.js';
 import { OpenCodeAdapter } from '../adapters/opencode.js';
-import { ClixadAdapter } from '../adapters/clixad.js';
 import { AGENT_DEFINITIONS } from './config.js';
 import { SkillManager } from './skills.js';
 
@@ -11,11 +9,9 @@ export class AgentRegistry {
     this.store = store;
     this.skillManager = skillManager || new SkillManager();
     this.adapters = new Map([
-      ['codex', new CodexAdapter(AGENT_DEFINITIONS.find(a => a.id === 'codex'))],
       ['claude', new ClaudeAdapter(AGENT_DEFINITIONS.find(a => a.id === 'claude'))],
       ['agy', new AgyAdapter(AGENT_DEFINITIONS.find(a => a.id === 'agy'))],
       ['opencode', new OpenCodeAdapter(AGENT_DEFINITIONS.find(a => a.id === 'opencode'))],
-      ['clixad', new ClixadAdapter(AGENT_DEFINITIONS.find(a => a.id === 'clixad'))],
     ]);
   }
 
@@ -33,6 +29,12 @@ export class AgentRegistry {
   ensureOriginalAgents() {
     // Gemini and Antigravity are unified under `agy`; remove any legacy standalone `gemini` row.
     try { this.store.deleteAgent('gemini'); } catch {}
+    // Agents that are no longer supported (Codex, Clixad): drop them and their shadow clones.
+    const supported = new Set(AGENT_DEFINITIONS.map(d => d.id));
+    for (const a of this.store.listAgents()) {
+      const base = a.type === 'clone' ? a.parent_id : a.id;
+      if (base && !supported.has(base)) { try { this.store.deleteAgent(a.id); } catch {} }
+    }
     for (const def of AGENT_DEFINITIONS) {
       const existing = this.store.getAgent(def.id);
       const adapter = this.adapters.get(def.id);
