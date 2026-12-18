@@ -20,12 +20,14 @@ export class AgyAdapter extends BaseCLIAdapter {
     // agy --print=<prompt> runs a single prompt non-interactively. Attaching the prompt with "="
     // avoids agy consuming the next flag (e.g. --output-format) as the prompt value, and prevents
     // prompts starting with "-" from being parsed as flags.
+    const canWrite = options.permission === 'write' || options.permission === 'full';
     const args = [
-      // agy has no bypass mode; full access maps to its most permissive mode, accept-edits.
-      '--mode', options.permission === 'write' || options.permission === 'full' ? 'accept-edits' : 'plan',
+      '--mode', canWrite ? 'accept-edits' : 'plan',
       '--output-format', options.outputFormat || 'text',
       '--disable-slash-commands',
     ];
+    // Headless agy cannot show interactive tool-permission prompts; auto-approve tools for write/full steps.
+    if (canWrite) args.push('--dangerously-skip-permissions');
     if (options.model) args.push('--model', options.model);
     if (options.agent) args.push('--agent', options.agent);
     if (options.project) args.push('--project', options.project);

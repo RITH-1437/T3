@@ -812,7 +812,8 @@ export class Orchestrator {
     if (isCasualGreeting(rawText)) {
       const resolvedWorkspace = opts.workspace || this.getSettings().workspaceRoot;
       const readyAgents = this.registry.list().filter(a => a.type === 'original' && a.status !== 'offline');
-      const recentMems = this.store.listMemories({ limit: 3 });
+      const recentMems = this.store.listMemories({ limit: 8 });
+      const uniqueTitles = [...new Set(recentMems.map(m => short(m.title, 44)))].slice(0, 3);
       const totalMems = this.store.stats()?.memories || recentMems.length;
       const sessionId = uid('sess');
       const task = this.store.createTask({
@@ -845,8 +846,8 @@ export class Orchestrator {
         kind: 'user',
         content: rawText,
       });
-      const brainSummary = recentMems.length
-        ? `\nShared Brain (${totalMems} memories) — recent: ${recentMems.map(m => `\`${short(m.title, 44)}\``).join(', ')}.`
+      const brainSummary = uniqueTitles.length
+        ? `\nShared Brain (${totalMems} memories) — recent: ${uniqueTitles.map(t => `\`${t}\``).join(', ')}.`
         : `\nShared Brain ready (${totalMems} memories).`;
       const greetingReply = /^(thanks|thank\s+you|thx|ok|okay|cool|nice)/i.test(rawText)
         ? `Got it! Let me know what you'd like to do next.${brainSummary}`
@@ -1265,8 +1266,9 @@ export class Orchestrator {
       const ready = this.registry.list()
         .filter(a => a.type === 'original' && a.status !== 'offline')
         .map(a => a.name);
-      const recentMems = this.store.listMemories({ limit: 2 });
-      const brainHint = recentMems.length ? ` Shared Brain: ${recentMems.map(m => `\`${short(m.title, 36)}\``).join(', ')}.` : '';
+      const recentMems = this.store.listMemories({ limit: 6 });
+      const uniqueTitles = [...new Set(recentMems.map(m => short(m.title, 36)))].slice(0, 2);
+      const brainHint = uniqueTitles.length ? ` Shared Brain: ${uniqueTitles.map(t => `\`${t}\``).join(', ')}.` : '';
       const replyText = /^(thanks|thank\s+you|thx|ok|okay|cool|nice)/i.test(text)
         ? `Got it! Let me know when you're ready for the next task.`
         : `Hi! Team ready: ${ready.length ? ready.join(', ') : 'no local CLIs detected'}.${brainHint} Share a task, mention \`@codex\` / \`@claude\` / \`@agy\`, or type \`/help\`.`;
@@ -1825,8 +1827,9 @@ export class Orchestrator {
       const responseKind = opts.responseKind || (step.kind === 'review' || step.kind === 'test' ? 'review' : 'output');
       const responseChannel = opts.responseChannel || 'team';
 
+      const stderrClean = cleanAgentReply(result.stderr || '');
       const msgBody = result.ok
-        ? (cleanOut ? short(cleanOut, 1400) : `Completed [${step.phase || step.kind}] (exit 0).`)
+        ? (cleanOut ? short(cleanOut, 1400) : (stderrClean ? `[notice] ${short(stderrClean, 1000)}` : `Completed [${step.phase || step.kind}] (exit 0).`))
         : `[${result.status || 'failed'}] ${short(cleanAgentReply(result.error || 'Unknown error'), 800)}`;
 
       if (sessionId) {
