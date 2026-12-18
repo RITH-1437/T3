@@ -1048,6 +1048,9 @@ export class Orchestrator {
 
     if (res.data?.clone) emit('agent:update', res.data.clone);
     if (res.data?.agent) emit('agent:update', res.data.agent);
+    if (Array.isArray(res.data?.clones)) {
+      for (const c of res.data.clones) if (c) emit('agent:update', c);
+    }
     if (Array.isArray(res.data?.results)) {
       for (const r of res.data.results) {
         if (r?.agent) emit('agent:update', r.agent);

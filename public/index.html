@@ -232,10 +232,13 @@
 
             <div class="live-banner" id="collabLiveBanner" hidden></div>
 
+            <div class="cmd-result" id="collabCmdResult" hidden role="status" aria-live="polite"></div>
+
             <form class="chat-composer" id="collabComposerForm">
               <div class="cmd-palette" id="collabCmdPalette" hidden role="listbox" aria-label="Control commands"></div>
               <div class="composer-row">
-                <textarea id="collabComposerInput" rows="2" placeholder="Describe your task or type / for control commands... (Enter to send)"></textarea>
+                <textarea id="collabComposerInput" rows="2" placeholder="Describe your task or type / for commands like /inspect... (Enter to send)"></textarea>
+                <button type="button" class="composer-clear" id="collabComposerClear" hidden title="Clear message" aria-label="Clear message">&times;</button>
                 <button type="submit" class="btn btn-primary composer-send" id="collabComposerSubmit">Launch Team</button>
               </div>
               <div class="composer-bar">

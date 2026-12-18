@@ -4,6 +4,7 @@ export const CONTROL_COMMANDS = [
   { name: 'help', usage: '/help', description: 'List all available control commands' },
   { name: 'status', usage: '/status', description: 'Show session progress, agents, and context token usage' },
   { name: 'agents', usage: '/agents', description: 'List agents, clones, status, auth, and model' },
+  { name: 'inspect', usage: '/inspect [@agent | session | fleet]', description: 'Inspect the active session, an agent in depth, or the whole fleet' },
   { name: 'pause', usage: '/pause', description: 'Pause the active session' },
   { name: 'resume', usage: '/resume', description: 'Resume a paused session' },
   { name: 'stop', usage: '/stop [@agent | reason]', description: 'Stop active session or a specific @agent' },
@@ -38,6 +39,130 @@ function resolveAgentId(token, agents) {
   if (exact) return exact.id;
   const prefix = agents.find(a => a.id.toLowerCase().startsWith(clean) || a.name.toLowerCase().startsWith(clean));
   return prefix ? prefix.id : null;
+}
+
+const STEP_DONE = ['completed', 'failed', 'cancelled', 'skipped'];
+
+function countBy(list, key) {
+  const out = {};
+  for (const item of list) {
+    const k = item?.[key] || 'unknown';
+    out[k] = (out[k] || 0) + 1;
+  }
+  return out;
+}
+
+function formatCounts(counts) {
+  const entries = Object.entries(counts).sort((a, b) => b[1] - a[1]);
+  return entries.length ? entries.map(([k, n]) => `${k} ${n}`).join(' · ') : 'none';
+}
+
+function activeRunsFor(orchestrator, predicate) {
+  const runs = [];
+  for (const [runId, meta] of orchestrator.activeRuns?.entries?.() || []) {
+    if (predicate(meta)) runs.push({ runId, ...meta, controller: undefined, child: undefined });
+  }
+  return runs;
+}
+
+function inspectAgent(orchestrator, agent, sessionId) {
+  const agents = orchestrator.listAgents();
+  const cfg = agent.config || {};
+  const lines = [`**Inspect agent: ${agent.name}** (\`@${agent.id}\`)`];
+  lines.push(`- Type: ${agent.type === 'clone' ? `shadow clone of \`@${agent.parent_id}\`` : 'original'}`);
+  lines.push(`- Status: \`${agent.status}\` · auth: \`${agent.auth_status || 'unknown'}\` · model: \`${agent.model || 'CLI default'}\``);
+  lines.push(`- CLI: \`${agent.cli_command}\`${cfg.version ? ` · version \`${short(String(cfg.version), 40)}\`` : ''}${cfg.detectedPath ? ` · path \`${cfg.detectedPath}\`` : ' · not detected on PATH'}`);
+  if (agent.provider) lines.push(`- Provider: ${agent.provider}`);
+  if (Array.isArray(agent.capabilities) && agent.capabilities.length) {
+    lines.push(`- Capabilities: ${agent.capabilities.join(', ')}`);
+  }
+  const skills = Array.isArray(agent.skills) ? agent.skills : [];
+  lines.push(`- Skills: ${skills.length ? skills.map(sk => sk.name).join(', ') : 'none'}`);
+  if (agent.type === 'clone') {
+    const parent = agents.find(a => a.id === agent.parent_id);
+    if (!parent) {
+      lines.push(`- Inherits: parent \`@${agent.parent_id}\` no longer exists`);
+    } else {
+      const drift = [];
+      if ((agent.model ?? null) !== (parent.model ?? null)) drift.push(`model \`${agent.model || 'CLI default'}\` vs parent \`${parent.model || 'CLI default'}\``);
+      if (agent.cli_command !== parent.cli_command) drift.push(`CLI \`${agent.cli_command}\` vs parent \`${parent.cli_command}\``);
+      if ((agent.auth_status || 'unknown') !== (parent.auth_status || 'unknown')) drift.push(`auth \`${agent.auth_status || 'unknown'}\` vs parent \`${parent.auth_status || 'unknown'}\``);
+      lines.push(`- Inherits from \`@${parent.id}\`: CLI, skills (${skills.length}), Shared Brain and team context · ${drift.length ? `drift: ${drift.join('; ')}` : 'in sync with parent'}`);
+    }
+  }
+  if (agent.type === 'original') {
+    const clones = agents.filter(a => a.parent_id === agent.id);
+    lines.push(`- Clones: ${clones.length ? clones.map(c => `\`@${c.id}\` (${c.status})`).join(', ') : 'none'}`);
+  }
+  const live = activeRunsFor(orchestrator, meta => meta.agentId === agent.id);
+  lines.push(`- Active runs: ${live.length ? live.map(r => `\`${r.runId}\`${r.sessionId ? ` in \`${r.sessionId}\`` : ''}`).join(', ') : 'none'}`);
+  if (sessionId) {
+    const runs = orchestrator.store.listRunsForSession(sessionId).filter(r => r.agent_id === agent.id);
+    lines.push(`- Runs in this session: ${runs.length ? formatCounts(countBy(runs, 'status')) : 'none'}`);
+  }
+  if (agent.last_seen_at) lines.push(`- Last seen: ${agent.last_seen_at}`);
+  return { lines, data: { target: 'agent', agent, activeRuns: live } };
+}
+
+function inspectSession(orchestrator, sessionId) {
+  const s = orchestrator.store.getSession(sessionId);
+  if (!s) return null;
+  const steps = Array.isArray(s.plan?.steps) ? s.plan.steps : [];
+  const done = steps.filter(st => STEP_DONE.includes(st.status)).length;
+  const usage = orchestrator.getSessionContextUsage(sessionId);
+  const msgs = orchestrator.store.listCollabMessages({ session_id: sessionId, limit: 5000 });
+  const runs = orchestrator.store.listRunsForSession(sessionId);
+  const changes = orchestrator.store.listWorkspaceChanges({ session_id: sessionId });
+  const live = activeRunsFor(orchestrator, meta => meta.sessionId === sessionId);
+
+  const lines = [`**Inspect session: ${short(s.title || s.objective, 80)}** (\`${s.id}\`)`];
+  lines.push(`- Status: \`${s.status}\`${s.paused ? ' (paused)' : ''} · mode: \`${s.mode}\``);
+  lines.push(`- Objective: ${short(s.objective, 160)}`);
+  lines.push(`- Workspace: \`${s.workspace || orchestrator.getSettings().workspaceRoot || 'default'}\``);
+  const participants = Array.isArray(s.participants) ? s.participants : [];
+  lines.push(`- Participants: ${participants.length ? participants.map(pt => `\`@${typeof pt === 'string' ? pt : pt.id}\``).join(', ') : 'none'}`);
+  lines.push(`- Plan: ${done}/${steps.length} steps done${steps.length ? ` (${formatCounts(countBy(steps, 'status'))})` : ''}`);
+  const MAX_STEPS = 12;
+  for (const st of steps.slice(0, MAX_STEPS)) {
+    const pct = Number.isFinite(st.progress) && st.progress > 0 && st.status !== 'completed' ? ` ${Math.round(st.progress)}%` : '';
+    lines.push(`  - \`${st.status}\`${pct} ${short(st.title || st.kind || st.id, 70)}${st.agentId ? ` → \`@${st.agentId}\`` : ''}`);
+  }
+  if (steps.length > MAX_STEPS) lines.push(`  - …and ${steps.length - MAX_STEPS} more`);
+  lines.push(`- Runs: ${runs.length ? formatCounts(countBy(runs, 'status')) : 'none'}${live.length ? ` · ${live.length} running now` : ''}`);
+  lines.push(`- Messages: ${msgs.length}${msgs.length ? ` (${formatCounts(countBy(msgs, 'kind'))})` : ''}`);
+  lines.push(`- Context: **${usage.tokens.toLocaleString()} / ${usage.limit.toLocaleString()} tokens** (${usage.percent}%)`);
+  lines.push(`- File changes: ${changes.length}`);
+  if (s.error_text) lines.push(`- Error: ${short(s.error_text, 160)}`);
+  lines.push(`- Created ${s.created_at} · updated ${s.updated_at}`);
+  return {
+    lines,
+    data: {
+      target: 'session',
+      sessionId,
+      status: s.status,
+      steps: { total: steps.length, done, byStatus: countBy(steps, 'status') },
+      runs: { total: runs.length, byStatus: countBy(runs, 'status'), active: live.length },
+      messages: { total: msgs.length, byKind: countBy(msgs, 'kind') },
+      context: usage,
+      fileChanges: changes.length,
+    },
+  };
+}
+
+function inspectFleet(orchestrator) {
+  const agents = orchestrator.listAgents();
+  const originals = agents.filter(a => a.type === 'original');
+  const clones = agents.filter(a => a.type === 'clone');
+  const live = activeRunsFor(orchestrator, () => true);
+  const lines = ['**Inspect fleet**'];
+  lines.push(`- Agents: ${originals.length} original · ${clones.length} clone(s) · status ${formatCounts(countBy(agents, 'status'))}`);
+  for (const a of originals) {
+    const n = clones.filter(c => c.parent_id === a.id).length;
+    lines.push(`  - **${a.name}** (\`@${a.id}\`): \`${a.status}\` · auth \`${a.auth_status || 'unknown'}\`${n ? ` · ${n} clone(s)` : ''}`);
+  }
+  lines.push(`- Active runs: ${live.length}`);
+  lines.push('- Tip: `/inspect @claude` for one agent, `/inspect session` for the open session.');
+  return { lines, data: { target: 'fleet', agents: agents.length, activeRuns: live.length } };
 }
 
 /**
@@ -75,6 +200,25 @@ export async function executeControlCommand(orchestrator, rawText, { sessionId =
       lines.push(`- **${a.name}** (\`@${a.id}\`${role}): \`${a.status}\` · auth: \`${a.auth_status || 'unknown'}\`${model}`);
     }
     return reply(true, lines.join('\n'), { agents });
+  }
+
+  if (name === 'inspect') {
+    const token = argsText.split(/\s+/)[0] || '';
+    const lowered = token.toLowerCase();
+    if (lowered === 'fleet' || lowered === 'agents' || (!token && !sessionId)) {
+      const out = inspectFleet(orchestrator);
+      return reply(true, out.lines.join('\n'), out.data);
+    }
+    if (!token || lowered === 'session') {
+      if (!sessionId) return reply(false, 'No active session to inspect. Try `/inspect @agent` or `/inspect fleet`.');
+      const out = inspectSession(orchestrator, sessionId);
+      if (!out) return reply(false, `Session not found: \`${sessionId}\`.`);
+      return reply(true, out.lines.join('\n'), out.data);
+    }
+    const targetId = resolveAgentId(token, agents);
+    if (!targetId) return reply(false, `Nothing to inspect for \`${token}\`. Use \`@agent\`, \`session\` or \`fleet\`.`);
+    const out = inspectAgent(orchestrator, orchestrator.registry.get(targetId), sessionId);
+    return reply(true, out.lines.join('\n'), out.data);
   }
 
   if (name === 'status') {
@@ -205,7 +349,19 @@ export async function executeControlCommand(orchestrator, rawText, { sessionId =
     const existing = orchestrator.registry.get(targetId);
     orchestrator.store.updateAgentStatus(targetId, existing.status, { model: nextModel });
     orchestrator.audit('user', 'agent.updated', 'agent', targetId, { model: nextModel, via: '/model' });
-    return reply(true, `Updated **${existing.name}** model to \`${nextModel || 'CLI default'}\`.`, { agent: orchestrator.registry.get(targetId) });
+    // Shadow clones follow their parent's model unless they were given their own override.
+    const followers = existing.type === 'original'
+      ? agents.filter(a => a.parent_id === targetId && (a.model ?? null) === (existing.model ?? null))
+      : [];
+    for (const clone of followers) {
+      orchestrator.store.updateAgentStatus(clone.id, clone.status, { model: nextModel });
+      orchestrator.audit('user', 'agent.updated', 'agent', clone.id, { model: nextModel, via: '/model', inheritedFrom: targetId });
+    }
+    const cloneNote = followers.length ? ` (and ${followers.length} clone(s): ${followers.map(c => `\`@${c.id}\``).join(', ')})` : '';
+    return reply(true, `Updated **${existing.name}** model to \`${nextModel || 'CLI default'}\`${cloneNote}.`, {
+      agent: orchestrator.registry.get(targetId),
+      clones: followers.map(c => orchestrator.registry.get(c.id)),
+    });
   }
 
   if (name === 'skills') {

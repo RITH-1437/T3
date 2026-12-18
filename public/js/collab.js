@@ -1000,13 +1000,26 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
               body: JSON.stringify({ channel: collab.channel, content: text }),
             });
             input.value = '';
-          } else {
-            const res = await api('/api/commands', {
-              method: 'POST',
-              body: JSON.stringify({ command: text, sessionId: collab.activeSessionId || null, channel: collab.channel }),
-            });
+          } else if (/^\/clear\s*$/i.test(text)) {
+            // Nothing to archive without an open session: clear the composer and last result.
             input.value = '';
-            notify(res.message?.replace(/\*\*/g, '').replace(/`/g, '') || `Command /${res.command} done.`, res.ok ? 'ok' : 'warn');
+            hideCmdResult();
+            notify('Cleared.', 'ok');
+          } else {
+            let res;
+            try {
+              res = await api('/api/commands', {
+                method: 'POST',
+                body: JSON.stringify({ command: text, sessionId: collab.activeSessionId || null, channel: collab.channel }),
+              });
+            } catch (err) {
+              // The API answers failed commands with HTTP 400 plus the command's own message.
+              const body = err?.body || err?.data;
+              if (body?.handled) res = body;
+              else throw err;
+            }
+            input.value = '';
+            showCmdResult(res);
             onGlobalRefresh?.({ event: 'agent:update' });
           }
           return;
@@ -1057,20 +1070,44 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         reportErr(err);
       } finally {
         if (submitBtn) submitBtn.disabled = false;
+        syncComposerClear();
       }
     });
 
     // Slash command palette helpers
+    // Ranks commands for the typed token: name prefix first, then name substring, then description.
     function getFilteredCommands(val) {
-      if (!val.startsWith('/')) return [];
-      const token = val.slice(1).split(/\s+/)[0].toLowerCase();
-      if (val.includes(' ')) return [];
-      return (collab.commands || []).filter(c => c.name.startsWith(token));
+      if (!val.startsWith('/') || /\s/.test(val)) return [];
+      const token = val.slice(1).toLowerCase();
+      const all = collab.commands || [];
+      if (!token) return all;
+      const prefix = all.filter(c => c.name.startsWith(token));
+      const inName = all.filter(c => !prefix.includes(c) && c.name.includes(token));
+      const inDesc = all.filter(c => !prefix.includes(c) && !inName.includes(c) && c.description.toLowerCase().includes(token));
+      return [...prefix, ...inName, ...inDesc];
+    }
+
+    // The command being given arguments ("/inspect @cl" -> inspect), or null.
+    function getArgCommand(val) {
+      const m = val.match(/^\/([a-zA-Z][\w-]*)\s/);
+      if (!m) return null;
+      return (collab.commands || []).find(c => c.name === m[1].toLowerCase()) || null;
     }
 
     function hideCmdPalette() {
       const pal = $('collabCmdPalette');
-      if (pal) pal.hidden = true;
+      if (pal) { pal.hidden = true; pal.dataset.mode = ''; }
+    }
+
+    function isPickMode() {
+      const pal = $('collabCmdPalette');
+      return !!pal && !pal.hidden && pal.dataset.mode === 'pick';
+    }
+
+    function syncComposerClear() {
+      const inp = $('collabComposerInput');
+      const btn = $('collabComposerClear');
+      if (inp && btn) btn.hidden = !inp.value;
     }
 
     function applyCmdSelection(cmd) {
@@ -1078,25 +1115,94 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       if (!inp || !cmd) return;
       const needsArgs = /<|\[/.test(cmd.usage);
       inp.value = needsArgs ? `/${cmd.name} ` : `/${cmd.name}`;
-      hideCmdPalette();
+      syncComposerClear();
       inp.focus();
-      if (!needsArgs) $('collabComposerForm')?.requestSubmit();
+      if (needsArgs) { renderCmdPalette(inp.value); return; }
+      hideCmdPalette();
+      $('collabComposerForm')?.requestSubmit();
+    }
+
+    function highlightMatch(name, token) {
+      const i = token ? name.indexOf(token) : -1;
+      if (i < 0) return esc(name);
+      return `${esc(name.slice(0, i))}<mark>${esc(name.slice(i, i + token.length))}</mark>${esc(name.slice(i + token.length))}`;
     }
 
     function renderCmdPalette(val) {
       const pal = $('collabCmdPalette');
       if (!pal) return;
+      const agentIds = (getState?.().agents || []).map(a => `@${a.id}`);
+
+      // Typing arguments: show the usage of the chosen command as a hint.
+      const argCmd = getArgCommand(val);
+      if (argCmd) {
+        if (!/<|\[/.test(argCmd.usage)) { hideCmdPalette(); return; }
+        const mentionsAgent = /@agent|codex\|claude/.test(argCmd.usage);
+        pal.innerHTML = `
+          <div class="cmd-hint">
+            <span class="cmd-usage">${esc(argCmd.usage)}</span>
+            <span class="cmd-hint-sub">${esc(argCmd.description)}${mentionsAgent && agentIds.length ? ` · agents: ${esc(agentIds.slice(0, 8).join(' '))}` : ''}</span>
+          </div>
+          <div class="cmd-palette-foot">Enter to run · Esc to close</div>`;
+        pal.dataset.mode = 'hint';
+        pal.hidden = false;
+        return;
+      }
+
+      if (!val.startsWith('/')) { hideCmdPalette(); return; }
+      const token = val.slice(1).toLowerCase();
       const list = getFilteredCommands(val);
-      if (!list.length) { pal.hidden = true; return; }
+      if (!list.length) {
+        pal.innerHTML = `<div class="cmd-empty">No command matches <code class="inline-code">${esc(val)}</code>. Try <code class="inline-code">/help</code>.</div>`;
+        pal.dataset.mode = 'empty';
+        pal.hidden = false;
+        return;
+      }
       collab.cmdActiveIndex = Math.max(0, Math.min(collab.cmdActiveIndex, list.length - 1));
       pal.innerHTML = list.map((c, idx) => `
-        <button type="button" class="cmd-item ${idx === collab.cmdActiveIndex ? 'active' : ''}" data-cmd-pick="${esc(c.name)}">
-          <span class="cmd-usage">${esc(c.usage)}</span>
+        <button type="button" role="option" id="collabCmdOpt-${esc(c.name)}" aria-selected="${idx === collab.cmdActiveIndex}" class="cmd-item ${idx === collab.cmdActiveIndex ? 'active' : ''}" data-cmd-pick="${esc(c.name)}" data-cmd-index="${idx}">
+          <span class="cmd-usage">/${highlightMatch(c.name, token)}${esc(c.usage.slice(c.name.length + 1))}</span>
           <span class="cmd-desc">${esc(c.description)}</span>
         </button>
-      `).join('');
+      `).join('') + '<div class="cmd-palette-foot">↑↓ to move · Enter or Tab to pick · Esc to close</div>';
+      pal.dataset.mode = 'pick';
       pal.hidden = false;
+      pal.querySelector('.cmd-item.active')?.scrollIntoView({ block: 'nearest' });
     }
+
+    // Shows a command's reply when there is no open session to post it into.
+    function showCmdResult(res) {
+      const box = $('collabCmdResult');
+      const message = String(res?.message || `Command /${res?.command || ''} done.`);
+      if (!box) { notify(message.replace(/\*\*/g, '').replace(/`/g, ''), res?.ok ? 'ok' : 'warn'); return; }
+      box.classList.toggle('is-error', res?.ok === false);
+      box.innerHTML = `
+        <div class="cmd-result-head">
+          <span class="cmd-result-title">/${esc(res?.command || 'command')}${res?.ok === false ? ' · failed' : ''}</span>
+          <button type="button" class="cmd-result-close" data-cmd-result-close aria-label="Dismiss">&times;</button>
+        </div>
+        <div class="cmd-result-body">${formatRichText(message)}</div>`;
+      box.hidden = false;
+    }
+
+    function hideCmdResult() {
+      const box = $('collabCmdResult');
+      if (box) { box.hidden = true; box.innerHTML = ''; }
+    }
+
+    function clearComposer() {
+      const inp = $('collabComposerInput');
+      if (!inp) return;
+      inp.value = '';
+      hideCmdPalette();
+      syncComposerClear();
+      inp.focus();
+    }
+
+    $('collabComposerClear')?.addEventListener('click', clearComposer);
+    $('collabCmdResult')?.addEventListener('click', (e) => {
+      if (e.target.closest('[data-cmd-result-close]')) hideCmdResult();
+    });
 
     $('collabCmdBtn')?.addEventListener('click', () => {
       const inp = $('collabComposerInput');
@@ -1116,16 +1222,34 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       applyCmdSelection(cmd);
     });
 
+    $('collabCmdPalette')?.addEventListener('mouseover', (e) => {
+      const btn = e.target.closest('[data-cmd-index]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.cmdIndex);
+      if (idx === collab.cmdActiveIndex) return;
+      collab.cmdActiveIndex = idx;
+      $('collabCmdPalette').querySelectorAll('.cmd-item').forEach((el, i) => {
+        el.classList.toggle('active', i === idx);
+        el.setAttribute('aria-selected', String(i === idx));
+      });
+    });
+
     $('collabComposerInput')?.addEventListener('input', (e) => {
       collab.cmdActiveIndex = 0;
       renderCmdPalette(e.target.value);
+      syncComposerClear();
     });
 
     // Enter sends (or picks command when palette is open), Shift+Enter inserts newline
     $('collabComposerInput')?.addEventListener('keydown', (e) => {
       const pal = $('collabCmdPalette');
-      const palOpen = pal && !pal.hidden;
-      if (palOpen) {
+      if (pal && !pal.hidden && !isPickMode() && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        hideCmdPalette();
+        return;
+      }
+      if (isPickMode()) {
         const list = getFilteredCommands(e.target.value);
         if (e.key === 'ArrowDown') {
           e.preventDefault();
@@ -1146,6 +1270,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         }
         if (e.key === 'Escape') {
           e.preventDefault();
+          e.stopPropagation(); // close the palette, not the whole chat
           hideCmdPalette();
           return;
         }

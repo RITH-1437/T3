@@ -94,6 +94,23 @@ export function resolveTargetMention(text, agents = []) {
 /**
  * Build a rich prompt for a CLI agent participating in a T3 Live Multi-Agent Collaboration Session.
  */
+/**
+ * Tell a shadow clone who it is, so it works its own slice instead of redoing siblings' work
+ * or handing the task back to its (busy) parent.
+ */
+export function cloneIdentityText(agent, teamRoster = []) {
+  const parent = agent.parent_id;
+  const siblings = teamRoster
+    .filter(a => a.id !== agent.id && (a.id === parent || a.parent_id === parent))
+    .map(a => `@${a.id}`);
+  return [
+    `You are a shadow clone of @${parent}: same CLI, skills and Shared Second Brain, but an independent worker.`,
+    '- Do only the step assigned to you below; do not redo work assigned to other agents.',
+    siblings.length ? `- Your parent and sibling clones on this team: ${siblings.join(', ')}. Coordinate with them instead of duplicating their work.` : null,
+    `- Do not delegate your step back to @${parent}; if you are blocked, say exactly what is missing.`,
+  ].filter(Boolean).join('\n');
+}
+
 export function buildCollaborationPrompt({
   agent,
   objective,
@@ -112,6 +129,9 @@ export function buildCollaborationPrompt({
 }) {
   const parts = [];
   parts.push(`You are ${agent.name} (${agent.id}), collaborating live under CEO T3 in a multi-agent engineering workspace.`);
+  if (agent.type === 'clone' && agent.parent_id) {
+    parts.push(cloneIdentityText(agent, teamRoster));
+  }
   parts.push(`Phase: ${phase || 'execute'} | Role: ${role || 'contributor'}`);
   parts.push(`Workspace: ${workspace || process.cwd()}${isolated ? ' (isolated git worktree)' : ''}`);
   parts.push(`Objective: ${objective}`);

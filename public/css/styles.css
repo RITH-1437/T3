@@ -1423,6 +1423,61 @@ textarea { resize: vertical; min-height: 84px; line-height: 1.5; }
   white-space: nowrap;
 }
 
+/* Composer clear button */
+.composer-row { position: relative; }
+.composer-clear {
+  align-self: center;
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+.composer-clear:hover, .composer-clear:focus-visible { color: var(--text); border-color: var(--border-strong); background: var(--surface-3); }
+
+/* Slash palette: argument hint and empty state */
+.cmd-item mark { background: transparent; color: var(--text); text-decoration: underline; text-underline-offset: 2px; }
+.cmd-hint {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 7px 10px;
+  font-size: 12px;
+}
+.cmd-hint .cmd-usage { white-space: normal; }
+.cmd-hint-sub, .cmd-empty { color: var(--muted); font-size: 11px; }
+.cmd-empty { padding: 7px 10px; }
+.cmd-palette-foot {
+  padding: 5px 10px 2px;
+  border-top: 1px solid var(--border);
+  margin-top: 2px;
+  color: var(--muted-2);
+  font-size: 10px;
+}
+
+/* Result card for commands run without an open session */
+.cmd-result {
+  margin: 0 14px 8px;
+  padding: 10px 12px;
+  border: 1px solid var(--accent-border);
+  border-radius: 10px;
+  background: var(--surface);
+  font-size: 12px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.cmd-result.is-error { border-color: var(--danger); background: var(--danger-soft); }
+.cmd-result-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px; }
+.cmd-result-title { font-family: var(--mono); font-weight: 600; color: var(--accent-hover); }
+.cmd-result-close { border: 0; background: transparent; color: var(--muted); font-size: 16px; cursor: pointer; line-height: 1; }
+.cmd-result-close:hover { color: var(--text); }
+.cmd-result-body p { margin: 0; white-space: pre-wrap; }
+
 /* Agent Skills pills & form */
 .agent-skills { display: flex; gap: 5px; flex-wrap: wrap; margin-bottom: 10px; }
 .skill-pill {
