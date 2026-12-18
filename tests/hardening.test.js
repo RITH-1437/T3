@@ -194,7 +194,7 @@ test('CLI adapters: prompts go over stdin, write steps get edit permission, cmd 
   assert.ok(agyW.includes('--disable-slash-commands'));
   assert.equal(agyW[agyW.length - 1], '--print=-rf "x"');
   const agyR = new AgyAdapter({ id: 'agy', cliCommand: 'agy' }).buildRunArgs('x', { permission: 'read' }).args;
-  assert.deepEqual(agyR.slice(0, 2), ['--mode', 'plan']);
+  assert.ok(!agyR.includes('--mode')); // plan mode is a no-op in print mode; the read-only hook enforces it
   assert.equal(agyR[agyR.length - 1], '--print=x');
 
   if (process.platform === 'win32') {

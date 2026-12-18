@@ -1,4 +1,8 @@
 import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { BaseCLIAdapter, resolveInvocation } from './base.js';
 import { redactSecrets } from '../core/utils.js';
 
@@ -18,6 +22,50 @@ function stepDetail(u) {
 }
 
 /**
+ * agy's --mode plan does not stop file edits in print mode, so read-only steps are enforced with an
+ * agy PreToolUse hook (scripts/agy-readonly-hook.mjs) that denies write and command tools while
+ * T3_AGY_READONLY=1. agy only loads hooks from a customization root; the global one is
+ * ~/.gemini/config/hooks.json. The entry is gated in the shell, so agy runs outside T3 skip Node
+ * and are allowed straight away.
+ */
+export const AGY_READONLY_HOOK_NAME = 't3-readonly';
+export const AGY_MAX_DENIED_TOOLS = 4;
+export const AGY_READONLY_HOOK_SCRIPT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../scripts/agy-readonly-hook.mjs');
+export const AGY_GUARDED_TOOLS = [
+  'write_file', 'write_to_file', 'replace_file_content', 'multi_replace_file_content', 'sed_file',
+  'notebook_edit', 'notebook_execution', 'generate_image', 'run_command', 'send_command_input',
+  'execute_browser_javascript', 'browser_input', 'browser_click_element', 'click_browser_pixel',
+  'run_workflow', 'schedule', 'invoke_subagent', 'browser_subagent', 'manage_task',
+];
+
+export function agyReadonlyHookEntry({ platform = process.platform, nodePath = process.execPath, script = AGY_READONLY_HOOK_SCRIPT } = {}) {
+  const command = platform === 'win32'
+    ? `if "%T3_AGY_READONLY%"=="1" ("${nodePath}" "${script}") else (echo {})`
+    : `if [ "$T3_AGY_READONLY" = "1" ]; then exec '${nodePath.replace(/'/g, `'\\''`)}' '${script.replace(/'/g, `'\\''`)}'; else echo '{}'; fi`;
+  return {
+    PreToolUse: [{ matcher: `^(${AGY_GUARDED_TOOLS.join('|')})$`, hooks: [{ type: 'command', command, timeout: 30 }] }],
+  };
+}
+
+/** Add or refresh T3's entry in agy's global hooks.json, keeping every other hook. Returns the path. */
+export function ensureAgyReadonlyHook({ configDir = path.join(os.homedir(), '.gemini', 'config'), ...entryOpts } = {}) {
+  const file = path.join(configDir, 'hooks.json');
+  let current = {};
+  if (fs.existsSync(file)) {
+    const raw = fs.readFileSync(file, 'utf8');
+    try { current = raw.trim() ? JSON.parse(raw) : {}; } catch { throw new Error(`${file} is not valid JSON; not changing it`); }
+    if (!current || typeof current !== 'object' || Array.isArray(current)) throw new Error(`${file} is not a JSON object; not changing it`);
+  }
+  const entry = agyReadonlyHookEntry(entryOpts);
+  if (JSON.stringify(current[AGY_READONLY_HOOK_NAME]) === JSON.stringify(entry)) return file;
+  fs.mkdirSync(configDir, { recursive: true });
+  const tmp = `${file}.t3-${process.pid}.tmp`;
+  fs.writeFileSync(tmp, JSON.stringify({ ...current, [AGY_READONLY_HOOK_NAME]: entry }, null, 2) + '\n');
+  fs.renameSync(tmp, file);
+  return file;
+}
+
+/**
  * Turns agy's `--output-format stream-json` NDJSON into readable text as it arrives.
  *   {"event":"step_update","step_update":{"step_type":"agent_response","text_delta":"..."}}
  *   {"event":"result","result":{"status":"SUCCESS","response":"...","usage":{...}}}
@@ -30,6 +78,7 @@ export class AgyStreamParser {
     this.deltas = [];
     this.result = null;
     this.announcedSteps = new Set();
+    this.deniedSteps = new Set(); // tool steps the read-only hook blocked
     this.plain = []; // non-JSON lines (older agy builds): used as the reply if nothing else is
   }
 
@@ -73,6 +122,9 @@ export class AgyStreamParser {
       return '';
     }
     if (!type || type === 'user_input') return '';
+    if (u.state === 'ERROR' && /denied by pre-tool hook/i.test(String(u.tool_info?.error?.message || ''))) {
+      this.deniedSteps.add(u.step_index ?? this.deniedSteps.size);
+    }
     // A tool or other step: announce it once, when it first appears.
     const key = `${u.step_index ?? ''}:${type}`;
     if (this.announcedSteps.has(key)) return '';
@@ -103,8 +155,10 @@ export class AgyAdapter extends BaseCLIAdapter {
     // prompts starting with "-" from being parsed as flags.
     // stream-json streams the reply as it is written instead of printing it all at the end.
     const canWrite = options.permission === 'write' || options.permission === 'full';
+    // Read-only steps get no --mode: agy ignores `plan` when slash commands are disabled (it only
+    // warns), so the read-only hook is what blocks edits. See ensureAgyReadonlyHook.
     const args = [
-      '--mode', canWrite ? 'accept-edits' : 'plan',
+      ...(canWrite ? ['--mode', 'accept-edits'] : []),
       '--output-format', options.outputFormat || 'stream-json',
       '--disable-slash-commands',
     ];
@@ -118,20 +172,50 @@ export class AgyAdapter extends BaseCLIAdapter {
     return { args };
   }
 
+  /** Install the read-only hook once per process; returns null if it is in place, else the reason. */
+  _readonlyGuard() {
+    if (this._guardChecked !== undefined) return this._guardChecked;
+    try { ensureAgyReadonlyHook(this.hookOptions || {}); this._guardChecked = null; }
+    catch (err) { this._guardChecked = String(err.message || err); }
+    return this._guardChecked;
+  }
+
   async runPrompt(prompt, options = {}) {
+    const canWrite = options.permission === 'write' || options.permission === 'full';
+    if (!canWrite) {
+      const problem = this._readonlyGuard();
+      options = { ...options, env: { ...(options.env || {}), T3_AGY_READONLY: '1' } };
+      if (problem) options.onStderr?.(`[t3] agy read-only guard not installed (${problem}); this step is not write-protected.\n`);
+    }
     if (options.outputFormat && options.outputFormat !== 'stream-json') return super.runPrompt(prompt, options);
     const parser = new AgyStreamParser();
     const onStdout = options.onStdout;
+    // agy retries blocked tools until its time runs out; stop it after a few blocked attempts.
+    const stopper = new AbortController();
+    const relay = () => stopper.abort(options.signal.reason);
+    if (options.signal?.aborted) stopper.abort(options.signal.reason);
+    else options.signal?.addEventListener('abort', relay, { once: true });
+    let stoppedForDenials = false;
     const res = await super.runPrompt(prompt, {
       ...options,
+      signal: stopper.signal,
       onStdout: (chunk) => {
         const text = parser.push(chunk);
         if (text) onStdout?.(text);
+        if (!stoppedForDenials && parser.deniedSteps.size >= AGY_MAX_DENIED_TOOLS) {
+          stoppedForDenials = true;
+          stopper.abort(new Error('agy kept trying to change files in a read-only step'));
+        }
       },
-    });
+    }).finally(() => options.signal?.removeEventListener('abort', relay));
     if (res.status === 'missing' || res.status === 'invalid_config') return res;
     const { output, result, tail } = parser.finish();
     if (tail) onStdout?.(tail);
+    if (stoppedForDenials && !options.signal?.aborted) {
+      const note = `Stopped agy: this step is read-only, and it tried to edit files or run commands ${parser.deniedSteps.size} times. Nothing was changed. Ask again as an implementation task if you want changes made.`;
+      const reply = [output, note].filter(Boolean).join('\n\n');
+      return { ...res, ok: true, status: 'completed', error: null, output: reply, stdout: reply, rawStdout: res.stdout, deniedTools: parser.deniedSteps.size };
+    }
     const out = { ...res, output, stdout: output, rawStdout: res.stdout };
     const failed = result && result.status && String(result.status).toUpperCase() !== 'SUCCESS';
     if (failed && out.ok) {

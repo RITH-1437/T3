@@ -96,7 +96,7 @@ Copy `.env.example` to `.env` (optional). All settings can also be edited in the
 |---|---|---|---|
 | Codex | `codex` | `codex exec --skip-git-repo-check --sandbox read-only\|workspace-write -` (prompt on stdin) | ✅ Real detection only |
 | Claude Code | `claude` | `claude -p --output-format stream-json --verbose --include-partial-messages [--permission-mode acceptEdits\|bypassPermissions]` (prompt on stdin; the reply and `▸ Tool: …` lines stream live into the chat's thinking bubble) | ✅ Real detection only |
-| Antigravity | `agy` | `agy --mode plan\|accept-edits --output-format text --disable-slash-commands --print=<prompt>` | ✅ Real detection + live ping |
+| Antigravity | `agy` | `agy [--mode accept-edits] --output-format stream-json --disable-slash-commands --print=<prompt>` (reply streams live; read-only steps are enforced by the `t3-readonly` hook) | ✅ Real detection + live ping |
 
 Write permission is only granted to implementation/delegation steps, and only while `T3_AGENT_WRITE_ACCESS` is on. Audit, review and Q&A steps run read-only. Detection results are cached for 60 s; **Re-detect** refreshes them.
 
@@ -111,6 +111,7 @@ Write permission is only granted to implementation/delegation steps, and only wh
 - 🔒 API keys are never stored in source or memory. Use local environment variables / CLI auth.
 - 🚧 Dangerous command patterns require approval when `T3_REQUIRE_COMMAND_APPROVAL=true`.
 - 📁 Agent file access is constrained to the configured workspace root.
+- 🔏 agy read-only steps: agy's `--mode plan` does not block edits in print mode, so T3 adds a `t3-readonly` hook to agy's global `~/.gemini/config/hooks.json` (other hooks are kept). It blocks file edits and shell commands only while T3 runs a read-only agy step (`T3_AGY_READONLY=1`); other agy use is unaffected. If agy keeps retrying blocked tools, T3 stops it after 4 attempts. Remove the `t3-readonly` entry to uninstall.
 - 📜 Audit log records orchestration, clone, memory, and command-approval actions.
 - 🧼 Memory write API rejects obvious secret-like values.
 

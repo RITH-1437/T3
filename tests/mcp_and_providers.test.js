@@ -20,7 +20,7 @@ test('OpenCode, Clixad, and unified Antigravity/Gemini adapters build clean args
   assert.ok(ocW.args.includes('--model'));
 
   const agy = new AgyAdapter({ id: 'agy', cliCommand: 'agy' });
-  assert.ok(agy.buildRunArgs('hi', { permission: 'read' }).args.includes('plan'));
+  assert.ok(!agy.buildRunArgs('hi', { permission: 'read' }).args.includes('--mode')); // read-only is enforced by the agy hook
   const m = resolveTargetMention('@gemini check this', [{ id: 'agy', name: 'Antigravity (Gemini)' }]);
   assert.equal(m.targetId, 'agy');
   assert.equal(m.body, 'check this');
