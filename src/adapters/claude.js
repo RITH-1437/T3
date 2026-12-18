@@ -6,9 +6,11 @@ export class ClaudeAdapter extends BaseCLIAdapter {
     // stdin avoids Windows command-line length limits, cmd.exe shim re-parsing, and prompts that
     // start with "-" being read as flags.
     const args = ['-p', '--output-format', options.outputFormat || 'text'];
-    // Write-capable steps may edit files in the workspace; other steps keep the default
-    // print-mode behaviour (tools that need permission are denied).
-    if (options.permission === 'write') args.push('--permission-mode', 'acceptEdits');
+    // full: every tool runs without asking (print mode cannot show prompts).
+    // write: may edit files in the workspace. read: default print-mode behaviour, where tools that
+    // need permission are denied.
+    if (options.permission === 'full') args.push('--permission-mode', 'bypassPermissions');
+    else if (options.permission === 'write') args.push('--permission-mode', 'acceptEdits');
     if (options.model) args.push('--model', options.model);
     if (options.agent) args.push('--agent', options.agent);
     if (options.addDir) args.push('--add-dir', options.addDir);

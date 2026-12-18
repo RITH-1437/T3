@@ -72,6 +72,7 @@ function sanitizeSettingsPatch(body) {
   }
   if (body.requireCommandApproval !== undefined) out.requireCommandApproval = !!body.requireCommandApproval;
   if (body.agentWriteAccess !== undefined) out.agentWriteAccess = !!body.agentWriteAccess;
+  if (body.agentFullAccess !== undefined) out.agentFullAccess = !!body.agentFullAccess;
   if (body.maxClonesPerAgent !== undefined) out.maxClonesPerAgent = clampInt(body.maxClonesPerAgent, 0, 20, 'maxClonesPerAgent');
   if (body.maxParallelTasks !== undefined) out.maxParallelTasks = clampInt(body.maxParallelTasks, 1, 16, 'maxParallelTasks');
   if (body.taskTimeoutMs !== undefined) out.taskTimeoutMs = clampInt(body.taskTimeoutMs, 10_000, 7_200_000, 'taskTimeoutMs');

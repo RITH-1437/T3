@@ -6,7 +6,8 @@ export class AgyAdapter extends BaseCLIAdapter {
     // avoids agy consuming the next flag (e.g. --output-format) as the prompt value, and prevents
     // prompts starting with "-" from being parsed as flags.
     const args = [
-      '--mode', options.permission === 'write' ? 'accept-edits' : 'plan',
+      // agy has no bypass mode; full access maps to its most permissive mode, accept-edits.
+      '--mode', options.permission === 'write' || options.permission === 'full' ? 'accept-edits' : 'plan',
       '--output-format', options.outputFormat || 'text',
       '--disable-slash-commands',
     ];

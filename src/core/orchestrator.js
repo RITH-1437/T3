@@ -1105,6 +1105,13 @@ export class Orchestrator {
     return { deleted: ids.length, ids, kept };
   }
 
+  /** CLI permission level for a step: 'full' (no prompts/sandbox), 'write' (edit files) or 'read'. */
+  _permissionFor(step) {
+    const settings = this.getSettings();
+    if (settings.agentFullAccess === true) return 'full';
+    return step.writeCapable && settings.agentWriteAccess !== false ? 'write' : 'read';
+  }
+
   listControlCommands() {
     return CONTROL_COMMANDS;
   }
@@ -1653,7 +1660,7 @@ export class Orchestrator {
       cwd: isolation.cwd,
       timeoutMs: this.getSettings().taskTimeoutMs,
       model: agent.model || undefined,
-      permission: step.writeCapable && this.getSettings().agentWriteAccess !== false ? 'write' : 'read',
+      permission: this._permissionFor(step),
       signal: runController.signal,
       onSpawn: (child) => {
         runMeta.child = child;

@@ -561,6 +561,7 @@ async function loadSettingsAndAudit() {
   if ($('settingContextLimit')) $('settingContextLimit').value = settings.contextTokenLimit ?? 100000;
   $('settingApproval').checked = !!settings.requireCommandApproval;
   if ($('settingWriteAccess')) $('settingWriteAccess').checked = settings.agentWriteAccess !== false;
+  if ($('settingFullAccess')) $('settingFullAccess').checked = settings.agentFullAccess === true;
   collabCtrl.syncWorkspaceDefault(settings.workspaceRoot || '');
   renderWorkspaceContext();
   renderEnvInfo();
@@ -576,7 +577,7 @@ function renderEnvInfo() {
     <div class="kv"><div class="k">Workspace root</div><div class="v">${esc(short(s.workspaceRoot || '-', 50))}</div></div>
     <div class="kv"><div class="k">DB path</div><div class="v">${esc(s.dbPath || './data/t3.db')}</div></div>
     <div class="kv"><div class="k">Command approval</div><div class="v">${s.requireCommandApproval ? 'required for dangerous ops' : 'off'}</div></div>
-    <div class="kv"><div class="k">Agent file edits</div><div class="v">${s.agentWriteAccess !== false ? 'allowed for implementation steps' : 'read-only'}</div></div>
+    <div class="kv"><div class="k">Agent file edits</div><div class="v">${s.agentFullAccess === true ? 'full access: no prompts, no sandbox' : (s.agentWriteAccess !== false ? 'allowed for implementation steps' : 'read-only')}</div></div>
     <div class="kv"><div class="k">Access</div><div class="v">${s.authRequired ? 'token required' : 'loopback only (no token)'}</div></div>
     ${originals.map(a => `<div class="kv"><div class="k">${esc(a.name)} CLI</div><div class="v">${esc(a.config?.detectedPath || 'not found')} (${esc(a.status)})</div></div>`).join('')}
   `;
@@ -952,6 +953,7 @@ function bindUI() {
         contextTokenLimit: $('settingContextLimit') ? Number($('settingContextLimit').value) : undefined,
         requireCommandApproval: $('settingApproval').checked,
         agentWriteAccess: $('settingWriteAccess') ? $('settingWriteAccess').checked : undefined,
+        agentFullAccess: $('settingFullAccess') ? $('settingFullAccess').checked : undefined,
       })});
       $('settingsStatus').textContent = 'Saved.';
       toast('Runtime settings saved.', 'ok');

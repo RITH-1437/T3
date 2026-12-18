@@ -73,6 +73,7 @@ Copy `.env.example` to `.env` (optional). All settings can also be edited in the
 | `T3_MAX_PARALLEL_TASKS` | ⚡ Concurrency limit (1–16) | `3` |
 | `T3_TASK_TIMEOUT_MS` | ⏱️ Per-run timeout | `300000` |
 | `T3_AGENT_WRITE_ACCESS` | ✍️ Let implementation steps edit files | `true` |
+| `T3_AGENT_FULL_ACCESS` | 🔓 Every step runs any command with no permission prompts or sandbox (Claude `bypassPermissions`, Codex `danger-full-access`, Antigravity `accept-edits`) | `false` |
 | `T3_HOST` | 🌐 Bind address | `127.0.0.1` |
 | `T3_AUTH_TOKEN` | 🔑 Required when `T3_HOST` is not loopback | empty |
 | `T3_ALLOWED_HOSTS` | 🧭 Extra hostnames accepted in the `Host` header | empty |
