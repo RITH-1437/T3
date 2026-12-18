@@ -88,6 +88,10 @@ export class ClaudeAdapter extends BaseCLIAdapter {
     return ['auth', 'login'];
   }
 
+  getLogoutArgs() {
+    return ['auth', 'logout'];
+  }
+
   checkAuthStatus(resolvedPath) {
     try {
       const inv = resolveInvocation(this.cliCommand, resolvedPath, ['auth', 'status']);

@@ -248,14 +248,34 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         bus.emit('event', { event: 'agent:update', payload: result.agent, ts: new Date().toISOString() });
         return json(res, 200, result);
       }
+      const agentLoginCodeMatch = pathname.match(/^\/api\/agents\/([^/]+)\/login\/code$/);
+      if (agentLoginCodeMatch && method === 'POST') {
+        const id = decodeURIComponent(agentLoginCodeMatch[1]);
+        const body = await readBody(req);
+        const result = await registry.submitAgentLoginCode(id, body.code, {
+          onUpdate: (updated) => bus.emit('event', { event: 'agent:update', payload: updated, ts: new Date().toISOString() }),
+        });
+        orchestrator.audit('user', 'agent.oauth_code', 'agent', id, { ok: result.result.ok, authStatus: result.agent.auth_status });
+        return json(res, 200, result);
+      }
+      const agentLogoutMatch = pathname.match(/^\/api\/agents\/([^/]+)\/logout$/);
+      if (agentLogoutMatch && method === 'POST') {
+        const id = decodeURIComponent(agentLogoutMatch[1]);
+        const result = registry.logoutAgent(id, { cwd: orchestrator.getSettings().workspaceRoot });
+        orchestrator.audit('user', 'agent.oauth_logout', 'agent', id, { ok: result.logout.ok });
+        bus.emit('event', { event: 'agent:update', payload: result.agent, ts: new Date().toISOString() });
+        return json(res, 200, result);
+      }
       const agentLoginMatch = pathname.match(/^\/api\/agents\/([^/]+)\/login$/);
       if (agentLoginMatch && method === 'POST') {
         const id = decodeURIComponent(agentLoginMatch[1]);
+        const body = await readBody(req);
         const result = await registry.loginAgent(id, {
           cwd: orchestrator.getSettings().workspaceRoot,
+          reauth: !!body.reauth,
           onUpdate: (updated) => bus.emit('event', { event: 'agent:update', payload: updated, ts: new Date().toISOString() }),
         });
-        orchestrator.audit('user', 'agent.oauth_login', 'agent', id, { ok: result.login.ok, command: result.login.command });
+        orchestrator.audit('user', 'agent.oauth_login', 'agent', id, { ok: result.login.ok, reauth: !!body.reauth, command: result.login.command });
         return json(res, 200, result);
       }
       const agentMatch = pathname.match(/^\/api\/agents\/([^/]+)$/);

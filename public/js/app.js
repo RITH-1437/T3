@@ -251,7 +251,7 @@ function agentCard(agent, { showControls = false } = {}) {
   const actions = `
     <div class="agent-actions">
       <button class="btn btn-ghost btn-sm" data-action="test-agent" data-id="${esc(agent.id)}" ${agent.status === 'offline' ? 'disabled' : ''}>Test CLI</button>
-      ${!isClone && agent.status !== 'offline' ? `<button class="btn btn-ghost btn-sm" data-action="oauth-login" data-id="${esc(agent.id)}" title="Sign in or reconnect via official OAuth">${agent.auth_status === 'authenticated' ? 'OAuth' : 'Connect OAuth'}</button>` : ''}
+      ${!isClone && agent.status !== 'offline' ? `<button class="btn btn-ghost btn-sm" data-action="oauth-login" data-id="${esc(agent.id)}" data-reauth="${agent.auth_status === 'authenticated' ? '1' : '0'}" title="Sign in or re-authenticate via official OAuth">${agent.auth_status === 'authenticated' ? 'Re-OAuth' : 'Connect OAuth'}</button>` : ''}
       ${showControls ? (!isClone
         ? `<button class="btn btn-ghost btn-sm" data-action="clone" data-id="${esc(agent.id)}">Spawn Clone</button>`
         : `<button class="btn btn-ghost btn-sm btn-danger" data-action="remove-clone" data-id="${esc(agent.id)}">Remove Clone</button>`) : ''}
@@ -1077,23 +1077,58 @@ function bindUI() {
       if (action === 'test-agent') {
         await testSingleAgent(id, btn);
       } else if (action === 'oauth-login') {
-        setBtnLoading(btn, true, 'Opening OAuth...');
+        const isReauth = btn.dataset.reauth === '1';
+        if (isReauth) {
+          const ok = await confirmDialog({
+            title: `Re-OAuth ${id}`,
+            message: 'Sign out of the current OAuth session and start a fresh browser login?',
+            detail: id,
+            confirmLabel: 'Logout & Re-OAuth',
+            tone: 'warn',
+          });
+          if (!ok) return;
+        }
+        setBtnLoading(btn, true, isReauth ? 'Re-authenticating...' : 'Opening OAuth...');
         try {
-          const { agent, login } = await api(`/api/agents/${encodeURIComponent(id)}/login`, { method: 'POST', body: '{}' });
+          const { agent, login } = await api(`/api/agents/${encodeURIComponent(id)}/login`, {
+            method: 'POST',
+            body: JSON.stringify({ reauth: isReauth }),
+          });
           if (login.ok) {
             const detail = login.output ? ` — ${short(login.output, 140)}` : ' Complete in browser.';
             toast(`${agent.name} (${login.command})${detail}`, 'ok', 7000);
-            if (login.authUrl) {
+            if (login.authUrl || login.needsCode) {
               showModal(`OAuth Login — ${agent.name}`, `
-                <p class="form-note" style="margin-bottom:12px">Open the official OAuth link below to sign in, then click <strong>Re-detect</strong>.</p>
-                <div class="confirm-detail" style="margin-bottom:12px"><a href="${esc(login.authUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-hover)">${esc(login.authUrl)}</a></div>
-                <div class="inline-actions">
-                  <a class="btn btn-primary btn-sm" href="${esc(login.authUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open OAuth Page</a>
-                  <button type="button" class="btn btn-ghost btn-sm" id="copyOauthUrlBtn">Copy Link</button>
-                </div>
+                <p class="form-note" style="margin-bottom:12px">1. Open the official OAuth link below and sign in.</p>
+                ${login.authUrl ? `
+                  <div class="confirm-detail" style="margin-bottom:12px"><a href="${esc(login.authUrl)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-hover)">${esc(login.authUrl)}</a></div>
+                  <div class="inline-actions" style="margin-bottom:14px">
+                    <a class="btn btn-primary btn-sm" href="${esc(login.authUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open OAuth Page</a>
+                    <button type="button" class="btn btn-ghost btn-sm" id="copyOauthUrlBtn">Copy Link</button>
+                  </div>` : ''}
+                <p class="form-note" style="margin-bottom:8px">2. Paste the authorization code from your browser below and click <strong>Submit Code</strong>:</p>
+                <form id="oauthCodeForm" class="model-edit-form">
+                  <input id="oauthCodeInput" class="input" placeholder="Paste OAuth authorization code here..." required />
+                  <button type="submit" class="btn btn-primary btn-sm">Submit Code</button>
+                </form>
               `);
               $('copyOauthUrlBtn')?.addEventListener('click', async (ev) => {
                 try { await navigator.clipboard.writeText(login.authUrl); ev.currentTarget.textContent = 'Copied ✓'; } catch {}
+              });
+              $('oauthCodeForm')?.addEventListener('submit', async (ev) => {
+                ev.preventDefault();
+                const code = $('oauthCodeInput').value.trim();
+                if (!code) return;
+                try {
+                  const r = await api(`/api/agents/${encodeURIComponent(id)}/login/code`, { method: 'POST', body: JSON.stringify({ code }) });
+                  if (r.result?.ok) {
+                    toast(`${agent.name} OAuth authenticated!`, 'ok');
+                    hideModal();
+                  } else {
+                    toast(`${agent.name} auth status: ${r.agent?.auth_status || 'unauthorized'}`, 'warn');
+                  }
+                  await loadAgents();
+                } catch (err) { showErr(err); }
               });
             }
           } else {

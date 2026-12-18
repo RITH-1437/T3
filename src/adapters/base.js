@@ -70,11 +70,40 @@ export class BaseCLIAdapter {
     return ['login'];
   }
 
-  /** Launch the CLI's official OAuth browser sign-in flow and capture any verification URL. */
-  async startOAuthLogin({ cwd = process.cwd(), onComplete } = {}) {
+  /** Subclasses override this to return CLI args that log out before Re-OAuth. */
+  getLogoutArgs() {
+    return ['logout'];
+  }
+
+  /** Sign out of the CLI's current OAuth session. */
+  logout({ cwd = process.cwd() } = {}) {
+    const det = this.detect({ force: true });
+    if (!det.installed) return { ok: false, error: `${this.cliCommand} is not installed.` };
+    const logoutArgs = this.getLogoutArgs();
+    const inv = det.nodeEntry
+      ? { cmd: process.execPath, args: [det.nodeEntry, ...logoutArgs], shell: false }
+      : resolveInvocation(this.cliCommand, det.path, logoutArgs);
+    try {
+      const r = spawnSync(inv.cmd, inv.args, { cwd, encoding: 'utf8', timeout: 10_000, shell: inv.shell, windowsHide: true });
+      this._detectCache = null;
+      return { ok: r.status === 0, exitCode: r.status, output: short(`${r.stdout || ''}\n${r.stderr || ''}`.trim(), 300) };
+    } catch (err) {
+      return { ok: false, error: err?.message || String(err) };
+    }
+  }
+
+  /** Launch the CLI's official OAuth browser sign-in flow and capture the clean verification URL. */
+  async startOAuthLogin({ cwd = process.cwd(), reauth = false, onComplete } = {}) {
     const det = this.detect({ force: true });
     if (!det.installed) {
       return { ok: false, error: `${this.cliCommand} is not installed or not on PATH.` };
+    }
+    if (this._pendingLogin?.child) {
+      try { killProcessTree(this._pendingLogin.child); } catch {}
+      this._pendingLogin = null;
+    }
+    if (reauth) {
+      this.logout({ cwd });
     }
     const loginArgs = this.getLoginArgs();
     const inv = det.nodeEntry
@@ -85,21 +114,28 @@ export class BaseCLIAdapter {
       cwd,
       env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0' },
       shell: inv.shell,
-      windowsHide: false, // allow OAuth browser/prompt launch cleanly on Windows
+      windowsHide: false,
     });
 
     const extractCleanUrl = (raw) => {
-      const stripped = String(raw || '')
-        .replace(/\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)/g, '') // OSC sequences (hyperlinks)
-        .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '');           // CSI color codes
+      const s = String(raw || '');
+      // Prefer OSC-8 hyperlink target if the CLI emitted one (\x1b]8;;URL\x07)
+      const osc = s.match(/\x1B\]8;;(https?:\/\/[^\x07\x1B\s"'<>]+)(?:\x07|\x1B\\)/i);
+      if (osc) return osc[1].replace(/[.,;:)\]]+$/, '');
+      const stripped = s
+        .replace(/\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)/g, '')
+        .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '');
       const m = stripped.match(/https?:\/\/[^\s"'<>`\x00-\x1F\x7F]+/i);
-      if (!m) return null;
-      return m[0].replace(/[.,;:)\]]+$/, '');
+      return m ? m[0].replace(/[.,;:)\]]+$/, '') : null;
     };
 
     let output = '';
     let authUrl = null;
-    let notifyUrl = null;
+    let settledWait = false;
+    let doneWait = null;
+
+    this._pendingLogin = { child, startedAt: Date.now(), onComplete };
+
     const collect = (d) => {
       output += redactSecrets(d.toString('utf8'));
       if (output.length > 8000) output = output.slice(-8000);
@@ -107,37 +143,68 @@ export class BaseCLIAdapter {
         const found = extractCleanUrl(output);
         if (found) {
           authUrl = found;
-          notifyUrl?.();
+          // Give 300ms for any trailing prompt ("Paste code here...") to arrive
+          setTimeout(() => doneWait?.(), 300);
         }
       }
     };
     child.stdout?.on('data', collect);
     child.stderr?.on('data', collect);
     child.on('close', (code) => {
+      if (this._pendingLogin?.child === child) this._pendingLogin = null;
+      this._detectCache = null;
       onComplete?.({ ok: code === 0, exitCode: code, output });
+      doneWait?.();
     });
 
-    // Wait up to 4.5s (resolving immediately once a clean OAuth URL is captured or the CLI exits)
     await new Promise((r) => {
-      const done = () => { clearTimeout(t); r(); };
-      notifyUrl = done;
-      const t = setTimeout(done, 4500);
-      child.once('close', done);
-      child.once('error', done);
+      const finish = () => {
+        if (settledWait) return;
+        settledWait = true;
+        clearTimeout(t);
+        r();
+      };
+      doneWait = finish;
+      const t = setTimeout(finish, 4500);
+      child.once('error', finish);
     });
 
     const cleanOut = output
       .replace(/\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)/g, '')
       .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '')
       .trim();
+    const needsCode = /paste code|enter code|verification code|authorization code/i.test(cleanOut);
     return {
       ok: true,
       started: true,
+      reauth: !!reauth,
       pid: child.pid ?? null,
       command: `${this.cliCommand} ${loginArgs.join(' ')}`,
-      authUrl: authUrl || extractCleanUrl(cleanOut),
+      authUrl: authUrl || extractCleanUrl(output),
+      needsCode,
       output: short(cleanOut, 600),
     };
+  }
+
+  /** Submit a pasted OAuth verification code to the pending interactive login CLI process. */
+  async submitOAuthCode(code) {
+    const pending = this._pendingLogin;
+    if (!pending?.child || pending.child.exitCode !== null) {
+      return { ok: false, error: 'No active OAuth login session waiting for a code. Click Re-OAuth first.' };
+    }
+    const cleanCode = String(code || '').trim();
+    if (!cleanCode) return { ok: false, error: 'Authorization code is required.' };
+    try {
+      pending.child.stdin.write(cleanCode + '\n');
+    } catch (err) {
+      return { ok: false, error: err?.message || 'Failed to write code to CLI stdin' };
+    }
+    await new Promise((r) => {
+      const t = setTimeout(r, 5000);
+      pending.child.once('close', () => { clearTimeout(t); r(); });
+    });
+    const det = this.detect({ force: true });
+    return { ok: det.authStatus === 'authenticated', authStatus: det.authStatus };
   }
 
   version(resolvedPath) {

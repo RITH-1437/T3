@@ -93,28 +93,59 @@ export class AgentRegistry {
     return { agent: this.store.getAgent(agent.id), test: result };
   }
 
-  async loginAgent(agentId, { cwd, onUpdate } = {}) {
+  async loginAgent(agentId, { cwd, reauth = false, onUpdate } = {}) {
     const agent = this.store.getAgent(agentId);
     if (!agent) throw new Error(`Agent not found: ${agentId}`);
     const adapter = this.adapterFor(agentId);
     if (!adapter) throw new Error(`No adapter for agent: ${agentId}`);
     const res = await adapter.startOAuthLogin({
       cwd,
+      reauth,
       onComplete: () => {
         try {
           const det = adapter.detect({ force: true });
           const cur = this.store.getAgent(agent.id);
           if (cur) {
             this.store.updateAgentStatus(agent.id, det.installed ? (cur.status === 'busy' ? 'busy' : 'idle') : 'offline', {
-              auth_status: det.authStatus,
+              auth_status: det.installed ? (det.authStatus || 'unauthorized') : 'missing',
               last_seen_at: new Date().toISOString(),
             });
-            onUpdate?.(this.store.getAgent(agent.id));
+            onUpdate?.(this.get(agent.id));
           }
         } catch {}
       },
     });
     return { agent: this.get(agent.id), login: res };
+  }
+
+  async submitAgentLoginCode(agentId, code, { onUpdate } = {}) {
+    const agent = this.store.getAgent(agentId);
+    if (!agent) throw new Error(`Agent not found: ${agentId}`);
+    const adapter = this.adapterFor(agentId);
+    if (!adapter) throw new Error(`No adapter for agent: ${agentId}`);
+    const res = await adapter.submitOAuthCode(code);
+    const det = adapter.detect({ force: true });
+    this.store.updateAgentStatus(agent.id, det.installed ? (agent.status === 'busy' ? 'busy' : 'idle') : 'offline', {
+      auth_status: det.installed ? (det.authStatus || 'unauthorized') : 'missing',
+      last_seen_at: new Date().toISOString(),
+    });
+    const updated = this.get(agent.id);
+    onUpdate?.(updated);
+    return { agent: updated, result: res };
+  }
+
+  logoutAgent(agentId, { cwd } = {}) {
+    const agent = this.store.getAgent(agentId);
+    if (!agent) throw new Error(`Agent not found: ${agentId}`);
+    const adapter = this.adapterFor(agentId);
+    if (!adapter) throw new Error(`No adapter for agent: ${agentId}`);
+    const res = adapter.logout({ cwd });
+    const det = adapter.detect({ force: true });
+    this.store.updateAgentStatus(agent.id, det.installed ? (agent.status === 'busy' ? 'busy' : 'idle') : 'offline', {
+      auth_status: det.installed ? (det.authStatus || 'unauthorized') : 'missing',
+      last_seen_at: new Date().toISOString(),
+    });
+    return { agent: this.get(agent.id), logout: res };
   }
 
   _attachSkills(agent) {
