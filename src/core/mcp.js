@@ -101,6 +101,25 @@ async function rpcStdio(serverCfg, method, params = {}, timeoutMs = 15_000) {
   });
 }
 
+/** Resolve `${ENV_VAR}` placeholders in HTTP header values from `process.env` at request time. */
+function resolveHeaderTemplates(rawHeaders = {}) {
+  const out = {};
+  for (const [k, v] of Object.entries(rawHeaders || {})) {
+    const str = String(v ?? '');
+    const missing = [];
+    const resolved = str.replace(/\$\{([A-Z0-9_]+)\}/g, (_, name) => {
+      const val = process.env[name];
+      if (!val) { missing.push(name); return ''; }
+      return val;
+    });
+    if (missing.length) {
+      throw new Error(`Missing environment variable(s) for MCP header "${k}": ${missing.join(', ')}. Add it to t3/.env or your system environment.`);
+    }
+    out[k] = resolved;
+  }
+  return out;
+}
+
 /**
  * Send JSON-RPC 2.0 messages to an HTTP / Streamable-HTTP MCP server.
  */
@@ -111,7 +130,7 @@ async function rpcHttp(serverCfg, method, params = {}, timeoutMs = 15_000) {
   const baseHeaders = {
     'Content-Type': 'application/json',
     'Accept': 'application/json, text/event-stream',
-    ...(serverCfg.headers || {}),
+    ...resolveHeaderTemplates(serverCfg.headers || {}),
   };
 
   async function postRpc(payload, sessionId) {
