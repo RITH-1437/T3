@@ -119,14 +119,18 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now t3
 ```
 
-Check it:
+Check it (the API requires the token when `T3_AUTH_TOKEN` is set):
 
 ```bash
-systemctl status t3
-curl -s http://127.0.0.1:7433/api/health
-curl -s http://127.0.0.1:7434/archive/health
+TOKEN=$(sudo awk -F= '/^T3_AUTH_TOKEN=/{print $2}' /opt/t3/.env)
+curl -s -H "Authorization: Bearer $TOKEN" http://127.0.0.1:7433/api/health; echo
+curl -s -H "x-t3-token: $TOKEN" http://127.0.0.1:7434/archive/health; echo
 journalctl -u t3 -f
 ```
+
+The first start takes ~30 s while T3 probes each CLI (`--help`, `--version`,
+auth status); the service is running during that time but the port is not open
+yet. Later restarts do the same probe.
 
 ## 7. Remote access with Tailscale
 
