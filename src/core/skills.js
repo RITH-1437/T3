@@ -163,7 +163,11 @@ export class SkillManager {
       const nameLow = s.name.toLowerCase();
       const descLow = s.description.toLowerCase();
       const bodyLow = s.content.toLowerCase();
-      let score = s.id === 't3-team-protocol' ? 1000 : (s.id === 't3-prompt-token-saver' ? 500 : 0);
+      let score = s.id === 't3-team-protocol'
+        ? 1000
+        : (s.id === 't3-prompt-token-saver'
+          ? 500
+          : (s.id === 't3-git-hygiene' ? 300 : 0));
       for (const w of ctxWords) {
         if (nameLow.includes(w)) score += 30;
         if (descLow.includes(w)) score += 15;
