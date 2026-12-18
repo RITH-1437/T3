@@ -215,6 +215,34 @@ mount the CLI auth directories (for example `~/.codex`, `~/.claude`,
 network. No Dockerfile is shipped yet; native install is the recommended path
 for a home box because the CLIs need your real login.
 
+## 11. WSL2 note (Windows laptop as the box)
+
+If T3 runs inside WSL2 rather than a dedicated Linux machine:
+
+- **WSL is not truly always-on.** It stops when Windows sleeps, hibernates, or shuts down. On AC power, set the Windows plan to never sleep, and trigger WSL at logon with Task Scheduler:
+  `wsl.exe -d Ubuntu -u root --exec /bin/true`
+  (an enabled systemd service then starts with the distro).
+- **Enable systemd.** Add to `/etc/wsl.conf`:
+  ```ini
+  [boot]
+  systemd=true
+  ```
+  then run `wsl --shutdown` in PowerShell and reopen Ubuntu. Verify with
+  `ps -p 1 -o comm=` (should print `systemd`).
+- **Install CLIs system-wide** (as root) so the service can find them. A
+  user-level `~/.npm-global` prefix is not on systemd’s `PATH`; if you must use
+  one, add `Environment=PATH=/home/t3/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin`
+  to the unit.
+- **Do not `sudo` as `t3`.** The account is deliberately not in sudoers; after
+  `sudo -iu t3` run commands directly.
+- **Remote access:** run Tailscale on **Windows**, not inside WSL, and
+  `tailscale serve --bg 7433`; Windows `localhostForwarding` normally reaches
+  the WSL service. Add the tailnet hostname to `T3_ALLOWED_HOSTS`. If localhost
+  forwarding misbehaves, install Tailscale inside WSL instead.
+- **Keep the service on Linux paths** (`/opt/t3`, `/var/lib/t3`,
+  `/srv/workspaces`), not `/mnt/c/...`; agents are much slower on the Windows
+  filesystem.
+
 ---
 
 ## Checklist
