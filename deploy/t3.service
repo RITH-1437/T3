@@ -1,0 +1,28 @@
+[Unit]
+Description=T3 AI Agent Command Center
+Documentation=https://github.com/RITH-1437/T3
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=t3
+Group=t3
+WorkingDirectory=/opt/t3
+# The app also loads /opt/t3/.env itself; EnvironmentFile makes the values
+# visible to systemd tooling and keeps `systemctl show` honest.
+EnvironmentFile=/opt/t3/.env
+ExecStart=/usr/bin/node --experimental-sqlite --disable-warning=ExperimentalWarning src/server/start.js
+Restart=always
+RestartSec=5
+# Give the app time to stop agent processes before systemd escalates.
+KillMode=mixed
+TimeoutStopSec=30
+NoNewPrivileges=true
+PrivateTmp=true
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=t3
+
+[Install]
+WantedBy=multi-user.target
