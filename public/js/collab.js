@@ -102,6 +102,8 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     selectedChangeId: null,
     previewMode: 'diff', // 'diff' | 'code' | 'render'
     composerNewMode: false,
+    sessionQuery: '',
+    renamingSessionId: null,
     unreadByChannel: new Map(),
     liveStreamSnippets: new Map(), // agentId -> { text, updatedAt }
     liveTails: new Map(), // agentId -> { text, sessionId, updatedAt }: rolling tail of streamed output
@@ -145,7 +147,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
   }
 
   function agentColor(id) {
-    if (id === 't3') return '#6366f1';
+    if (id === 't3') return '#84cc16';
     if (id === 'user') return '#0ea5e9';
     const base = String(id || '').split('-')[0];
     const map = { codex: '#10a37f', claude: '#d97757', agy: '#4285f4', gemini: '#1a73e8', opencode: '#16a34a', clixad: '#a855f7' };
@@ -193,12 +195,54 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     }
   }
 
+  const ACTIVE_SESSION_STATUSES = new Set(['planning', 'running', 'paused']);
+  const isSessionLive = (s) => ACTIVE_SESSION_STATUSES.has(s?.status);
+
+  function sessionDate(iso) {
+    if (!iso) return null;
+    const str = String(iso).trim();
+    const norm = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}/.test(str) && !/[zZ]|[+-]\d{2}:?\d{2}$/.test(str) ? str.replace(' ', 'T') + 'Z' : str;
+    const d = new Date(norm);
+    return Number.isNaN(d.getTime()) ? null : d;
+  }
+
+  /** "just now", "5m ago", "3h ago", "Mon", "Dec 4". */
+  function relativeTime(iso) {
+    const d = sessionDate(iso);
+    if (!d) return '';
+    const diff = Math.max(0, Date.now() - d.getTime());
+    if (diff < 60_000) return 'just now';
+    if (diff < 3_600_000) return `${Math.floor(diff / 60_000)}m ago`;
+    if (diff < 86_400_000) return `${Math.floor(diff / 3_600_000)}h ago`;
+    if (diff < 7 * 86_400_000) return d.toLocaleDateString(undefined, { weekday: 'short' });
+    return d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  }
+
+  function sessionGroup(s) {
+    if (isSessionLive(s)) return 'Active';
+    const d = sessionDate(s.updated_at || s.created_at);
+    if (!d) return 'Older';
+    const startOfToday = new Date(); startOfToday.setHours(0, 0, 0, 0);
+    const t = d.getTime();
+    if (t >= startOfToday.getTime()) return 'Today';
+    if (t >= startOfToday.getTime() - 86_400_000) return 'Yesterday';
+    if (t >= startOfToday.getTime() - 6 * 86_400_000) return 'This week';
+    return 'Older';
+  }
+
+  function filteredSessions() {
+    const q = collab.sessionQuery.trim().toLowerCase();
+    if (!q) return collab.sessions;
+    return collab.sessions.filter(s =>
+      [s.title, s.objective, s.status, s.mode, s.workspace].some(v => String(v || '').toLowerCase().includes(q)));
+  }
+
   function renderSessionSelector() {
     const sel = $('collabSessionSelect');
     if (!sel) return;
-    const opts = ['<option value="">+ New Collaboration Session</option>'];
+    const opts = ['<option value="">+ New session</option>'];
     for (const s of collab.sessions) {
-      opts.push(`<option value="${esc(s.id)}">[${esc(s.status)}] ${esc(short(s.title || s.objective, 56))}</option>`);
+      opts.push(`<option value="${esc(s.id)}">${isSessionLive(s) ? '\u25CF ' : ''}${esc(short(s.title || s.objective, 56))} \u00B7 ${esc(s.status)}</option>`);
     }
     sel.innerHTML = opts.join('');
     sel.value = collab.composerNewMode ? '' : (collab.activeSessionId || '');
@@ -207,19 +251,122 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
   function renderSessionHistory() {
     const el = $('collabHistoryList');
     if (!el) return;
+    const countEl = $('collabSessionCount');
+    if (countEl) countEl.textContent = collab.sessions.length ? String(collab.sessions.length) : '';
+    const clearBtn = $('collabClearSessionsBtn');
+    if (clearBtn) clearBtn.disabled = !collab.sessions.some(s => !isSessionLive(s));
+
     if (!collab.sessions.length) {
-      el.innerHTML = '<div class="empty-mini">No past sessions yet.</div>';
+      el.innerHTML = '<div class="empty-mini">No sessions yet. Describe a task below to start one.</div>';
       return;
     }
-    el.innerHTML = collab.sessions.slice(0, 15).map(s => `
-      <button type="button" class="history-item ${s.id === collab.activeSessionId && !collab.composerNewMode ? 'active' : ''}" data-collab-session="${esc(s.id)}">
-        <div class="history-top">
-          <span class="history-title">${esc(short(s.title || s.objective, 40))}</span>
-          <span class="history-status st-${esc(s.status)}">${esc(s.status)}</span>
+    const list = filteredSessions();
+    if (!list.length) {
+      el.innerHTML = `<div class="empty-mini">No sessions match "${esc(collab.sessionQuery)}".</div>`;
+      return;
+    }
+    const order = ['Active', 'Today', 'Yesterday', 'This week', 'Older'];
+    const groups = new Map(order.map(k => [k, []]));
+    for (const s of list) groups.get(sessionGroup(s)).push(s);
+
+    const item = (s) => {
+      const active = s.id === collab.activeSessionId && !collab.composerNewMode;
+      const live = isSessionLive(s);
+      const title = s.title || s.objective || 'Untitled session';
+      const agents = (s.participants || []).length;
+      const titleHtml = collab.renamingSessionId === s.id
+        ? `<input class="history-rename" data-collab-rename-input="${esc(s.id)}" value="${esc(title)}" maxlength="90" aria-label="Session title" />`
+        : `<span class="history-title" title="${esc(title)}">${esc(short(title, 44))}</span>`;
+      return `
+      <div class="history-item ${active ? 'active' : ''}" data-collab-session="${esc(s.id)}" role="button" tabindex="0" aria-current="${active ? 'true' : 'false'}">
+        <span class="history-dot st-${esc(s.status)}" title="${esc(s.status)}"></span>
+        <div class="history-body">
+          ${titleHtml}
+          <div class="history-meta">
+            <span class="history-status st-${esc(s.status)}">${esc(String(s.status || '').replace('_', ' '))}</span>
+            <span>\u00B7 ${esc(relativeTime(s.updated_at || s.created_at))}</span>
+            ${agents ? `<span>\u00B7 ${agents} agent${agents === 1 ? '' : 's'}</span>` : ''}
+          </div>
         </div>
-        <div class="history-meta">${esc(s.mode || 'collaborative')} · ${esc(fmtClock(s.updated_at || s.created_at))}</div>
-      </button>
-    `).join('');
+        <div class="history-actions">
+          <button type="button" class="history-act" data-collab-rename-session="${esc(s.id)}" title="Rename" aria-label="Rename session">&#9998;</button>
+          <button type="button" class="history-act danger" data-collab-delete-session="${esc(s.id)}" ${live ? 'disabled title="Stop the session before deleting"' : 'title="Delete"'} aria-label="Delete session">&#10005;</button>
+        </div>
+      </div>`;
+    };
+
+    el.innerHTML = order
+      .filter(k => groups.get(k).length)
+      .map(k => `<div class="history-group"><div class="history-group-head">${k}<span>${groups.get(k).length}</span></div>${groups.get(k).map(item).join('')}</div>`)
+      .join('');
+
+    const input = el.querySelector('[data-collab-rename-input]');
+    if (input && document.activeElement !== input) { input.focus(); input.select(); }
+  }
+
+  function removeSessionsLocally(ids) {
+    const gone = new Set(ids);
+    collab.sessions = collab.sessions.filter(s => !gone.has(s.id));
+    if (gone.has(collab.activeSessionId)) {
+      collab.activeSessionId = null;
+      collab.activeSession = null;
+      collab.composerNewMode = true;
+      collab.channel = 'team';
+      renderAll();
+    } else {
+      renderSessionSelector();
+      renderSessionHistory();
+    }
+  }
+
+  async function deleteSession(id) {
+    const s = collab.sessions.find(x => x.id === id);
+    if (!s) return;
+    const ok = await askConfirm({
+      title: 'Delete session?',
+      message: `"${short(s.title || s.objective, 80)}" will be removed with its chat, agent logs, file-change records and archives.`,
+      detail: 'Files the agents changed in your workspace are not touched. This cannot be undone.',
+      confirmLabel: 'Delete',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      await api(`/api/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' });
+      removeSessionsLocally([id]);
+      notify('Session deleted.', 'ok');
+    } catch (err) { reportErr(err); }
+  }
+
+  async function clearFinishedSessions() {
+    const finished = collab.sessions.filter(s => !isSessionLive(s)).length;
+    if (!finished) return;
+    const ok = await askConfirm({
+      title: 'Clear finished sessions?',
+      message: `${finished} finished session${finished === 1 ? '' : 's'} will be deleted with their chat, logs and archives. Running sessions are kept.`,
+      detail: 'Shared Brain memories and workspace files are not touched.',
+      confirmLabel: 'Clear',
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      const res = await api('/api/sessions?scope=finished', { method: 'DELETE' });
+      removeSessionsLocally(res.ids || []);
+      notify(`Cleared ${res.deleted} session${res.deleted === 1 ? '' : 's'}${res.kept ? `, kept ${res.kept} running` : ''}.`, 'ok');
+    } catch (err) { reportErr(err); }
+  }
+
+  async function commitRename(id, value) {
+    collab.renamingSessionId = null;
+    const s = collab.sessions.find(x => x.id === id);
+    const title = String(value || '').trim();
+    if (!s || !title || title === (s.title || '')) { renderSessionHistory(); return; }
+    try {
+      const updated = await api(`/api/sessions/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify({ title }) });
+      Object.assign(s, updated);
+      if (collab.activeSession?.id === id) collab.activeSession.title = updated.title;
+      renderSessionSelector();
+    } catch (err) { reportErr(err); }
+    renderSessionHistory();
   }
 
   function renderHeaderControls() {
@@ -301,7 +448,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     const items = [];
     items.push(`
       <button type="button" class="channel-item ${collab.channel === 'team' ? 'active' : ''}" data-collab-channel="team">
-        <div class="channel-avatar" style="background:#6366f1;color:#fff">#</div>
+        <div class="channel-avatar" style="background:var(--accent);color:var(--accent-ink)">#</div>
         <div class="channel-body">
           <div class="channel-row">
             <span class="channel-name">Team Chat</span>
@@ -876,6 +1023,11 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       return;
     }
 
+    if (event === 'session:deleted' && payload) {
+      removeSessionsLocally(payload.ids || [payload.id]);
+      return;
+    }
+
     if (event === 'session:update' && payload) {
       const idx = collab.sessions.findIndex(s => s.id === payload.id);
       if (idx >= 0) collab.sessions[idx] = { ...collab.sessions[idx], ...payload };
@@ -1007,7 +1159,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
             const parsed = JSON.parse(ev.data);
             if (parsed.event === 'hello' || parsed.event === 'pong') return;
             handleLiveEvent(parsed);
-            if (['task:update', 'session:update', 'agent:update', 'memory:created'].includes(parsed.event)) {
+            if (['task:update', 'session:update', 'session:deleted', 'agent:update', 'memory:created'].includes(parsed.event)) {
               onGlobalRefresh?.(parsed);
             }
           } catch {}
@@ -1042,6 +1194,32 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         collab.composerNewMode = false;
         await loadActiveSession(val);
       }
+    });
+
+    $('collabSessionSearch')?.addEventListener('input', (e) => {
+      collab.sessionQuery = e.target.value || '';
+      renderSessionHistory();
+    });
+    $('collabClearSessionsBtn')?.addEventListener('click', () => clearFinishedSessions());
+
+    const historyEl = $('collabHistoryList');
+    historyEl?.addEventListener('keydown', async (e) => {
+      const input = e.target.closest?.('[data-collab-rename-input]');
+      if (input) {
+        if (e.key === 'Enter') { e.preventDefault(); await commitRename(input.dataset.collabRenameInput, input.value); }
+        else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); collab.renamingSessionId = null; renderSessionHistory(); }
+        return;
+      }
+      const row = e.target.closest?.('[data-collab-session]');
+      if (row && e.target === row) {
+        if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); collab.composerNewMode = false; await loadActiveSession(row.dataset.collabSession); }
+        else if (e.key === 'Delete') { e.preventDefault(); if (!isSessionLive(collab.sessions.find(x => x.id === row.dataset.collabSession))) await deleteSession(row.dataset.collabSession); }
+        else if (e.key === 'F2') { e.preventDefault(); collab.renamingSessionId = row.dataset.collabSession; renderSessionHistory(); }
+      }
+    });
+    historyEl?.addEventListener('focusout', (e) => {
+      const input = e.target.closest?.('[data-collab-rename-input]');
+      if (input && collab.renamingSessionId === input.dataset.collabRenameInput) commitRename(input.dataset.collabRenameInput, input.value);
     });
 
     $('collabNewSessionBtn')?.addEventListener('click', () => {
@@ -1514,6 +1692,23 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         } catch (err) { reportErr(err); }
         return;
       }
+
+      const renameBtn = e.target.closest('[data-collab-rename-session]');
+      if (renameBtn) {
+        e.stopPropagation();
+        collab.renamingSessionId = renameBtn.dataset.collabRenameSession;
+        renderSessionHistory();
+        return;
+      }
+
+      const delSessBtn = e.target.closest('[data-collab-delete-session]');
+      if (delSessBtn) {
+        e.stopPropagation();
+        if (!delSessBtn.disabled) await deleteSession(delSessBtn.dataset.collabDeleteSession);
+        return;
+      }
+
+      if (e.target.closest('[data-collab-rename-input]')) return;
 
       const sessBtn = e.target.closest('[data-collab-session]');
       if (sessBtn) {

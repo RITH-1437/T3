@@ -21,7 +21,7 @@ const SOURCE_COLORS = {
   agy: '#4285f4',
   opencode: '#16a34a',
   clixad: '#a855f7',
-  t3: '#6366f1',
+  t3: '#a3e635',
   user: '#0ea5e9',
 };
 
@@ -185,8 +185,8 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
       x: 0,
       y: 0,
       r: 20,
-      color: '#6366f1',
-      ringColor: '#6366f1',
+      color: '#a3e635',
+      ringColor: '#a3e635',
       label: 'T3 BRAIN',
       sublabel: `${memories.length} neurons`,
       dendrites: makeDendrites('__core__', 8, 20),
