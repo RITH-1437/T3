@@ -1,8 +1,8 @@
-// Biological Neuron & Synapse Map for T3 Shared Second Brain
-// Zero dependencies, flat solid brand colors (zero gradients), theme-aware, HiDPI Canvas, CSP-safe ES Module
+// Clean Neuron & Short-Note Map for T3 Shared Second Brain
+// Zero dependencies, flat solid colors (zero gradients), theme-aware, HiDPI Canvas, CSP-safe ES Module
 
 const CATEGORY_COLORS = {
-  decisions: '#6366f1',
+  decisions: '#a3e635',
   codebase_understanding: '#10a37f',
   agent_discoveries: '#0ea5e9',
   projects: '#a855f7',
@@ -39,10 +39,10 @@ function sourceKey(mem) {
 function sourceLabel(key) {
   return {
     codex: 'Codex',
-    claude: 'Claude Code',
-    agy: 'Antigravity (Gemini)',
+    claude: 'Claude',
+    agy: 'Antigravity',
     opencode: 'OpenCode',
-    clixad: 'Clixad Free',
+    clixad: 'Clixad',
     t3: 'CEO T3',
     user: 'User',
   }[key] || key;
@@ -52,7 +52,16 @@ function categoryLabel(cat) {
   return String(cat || 'global').replace(/_/g, ' ').replace(/\b\w/g, c => c.toUpperCase());
 }
 
-/** Deterministic pseudo-random [0, 1) from string so neuron layout stays stable across redraws. */
+/** Distill a memory title/content into a clean 1-line short note for the neuron canvas. */
+function makeShortNote(mem, maxChars = 24) {
+  const raw = String(mem.title || mem.content || 'Note')
+    .replace(/^(Antigravity|Claude Code|Codex|OpenCode|Clixad|CEO T3)\s*[:\-–]\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (raw.length <= maxChars) return raw;
+  return raw.slice(0, maxChars - 1).trimEnd() + '…';
+}
+
 function hash01(str) {
   let h = 2166136261;
   const s = String(str || '');
@@ -80,18 +89,18 @@ function getThemeColors() {
   const cs = getComputedStyle(document.documentElement);
   const v = (name, fb) => cs.getPropertyValue(name).trim() || fb;
   return {
-    bg: v('--bg', '#09090b'),
-    surface: v('--surface', '#111114'),
-    surface2: v('--surface-2', '#18181b'),
+    bg: v('--bg', '#080a08'),
+    surface: v('--surface', '#111511'),
+    surface2: v('--surface-2', '#171c17'),
     border: v('--border', 'rgba(255,255,255,0.08)'),
-    borderStrong: v('--border-strong', 'rgba(255,255,255,0.18)'),
-    text: v('--text', '#fafafa'),
-    text2: v('--text-2', '#d4d4d8'),
-    muted: v('--muted', '#a1a1aa'),
+    borderStrong: v('--border-strong', 'rgba(163,230,53,0.28)'),
+    accent: v('--accent', '#a3e635'),
+    text: v('--text', '#f7f9f5'),
+    text2: v('--text-2', '#d4dbd0'),
+    muted: v('--muted', '#9aa396'),
   };
 }
 
-/** Evaluate a point on a quadratic Bézier curve at parameter t in [0, 1]. */
 function quadPoint(p0, cp, p1, t) {
   const u = 1 - t;
   return {
@@ -112,14 +121,12 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
   let rafId = null;
   let lastTick = 0;
 
-  // World-space neural network graph
-  let nodes = [];     // { id, kind: 'core'|'cluster'|'memory', x, y, r, color, ringColor, label, sublabel, memory?, groupKey?, dendrites: [...] }
+  let nodes = [];
   let nodeMap = new Map();
-  let edges = [];     // { id, from, to, kind: 'core'|'dendrite'|'synapse', cpX, cpY, color, weight }
-  let pulses = [];    // { edgeIdx, t, speed, color, size }
+  let edges = [];
+  let pulses = [];
   let groupCount = 0;
 
-  // Interactive camera & selection
   let cam = { x: 0, y: 0, scale: 1 };
   let dragging = false;
   let dragStart = { x: 0, y: 0, camX: 0, camY: 0 };
@@ -140,17 +147,6 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
     canvas.style.height = `${height}px`;
     computeLayout();
     draw();
-  }
-
-  function makeDendrites(seed, count, baseR) {
-    const out = [];
-    for (let i = 0; i < count; i++) {
-      const a = (i / count) * Math.PI * 2 + (hash01(`${seed}:a:${i}`) - 0.5) * 0.45;
-      const len = baseR * (1.45 + hash01(`${seed}:l:${i}`) * 0.75);
-      const forkAngle = (hash01(`${seed}:f:${i}`) - 0.5) * 0.7;
-      out.push({ angle: a, len, forkAngle });
-    }
-    return out;
   }
 
   function computeLayout() {
@@ -176,39 +172,35 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
     groupCount = groupList.length;
 
     const minDim = Math.min(width, height);
-    const clusterRingR = Math.max(105, Math.min(210, minDim * 0.31));
+    const clusterRingR = Math.max(118, Math.min(205, minDim * 0.33));
 
-    // 1. Central Cortex Neuron (Shared Second Brain)
+    // 1. Central Cortex Neuron (T3 Brain)
     const core = {
       id: '__core__',
       kind: 'core',
       x: 0,
       y: 0,
-      r: 20,
+      r: 18,
       color: '#a3e635',
       ringColor: '#a3e635',
       label: 'T3 BRAIN',
-      sublabel: `${memories.length} neurons`,
-      dendrites: makeDendrites('__core__', 8, 20),
+      shortNote: `${memories.length} notes`,
     };
     nodes.push(core);
     nodeMap.set(core.id, core);
 
-    // 2. Cluster Soma Neurons + Branching Memory Neurons
+    // 2. Clean Radial Cluster Somas + Spacious Memory Neurons
     const memNodes = [];
     groupList.forEach(([key, list], gi) => {
-      const baseAngle = (gi / Math.max(1, groupList.length)) * Math.PI * 2 - Math.PI / 2;
-      const jitterA = (hash01(`ga:${key}`) - 0.5) * 0.22;
-      const angle = baseAngle + jitterA;
-      const radialFactor = groupList.length > 5 ? (gi % 2 === 0 ? 1.06 : 0.88) : 1.0;
-      const cx = Math.cos(angle) * clusterRingR * radialFactor;
-      const cy = Math.sin(angle) * clusterRingR * radialFactor;
+      const angle = (gi / Math.max(1, groupList.length)) * Math.PI * 2 - Math.PI / 2;
+      const cx = Math.cos(angle) * clusterRingR;
+      const cy = Math.sin(angle) * clusterRingR;
 
       const color = groupBy === 'agent'
         ? (SOURCE_COLORS[key] || '#71717a')
         : (CATEGORY_COLORS[key] || '#71717a');
       const label = groupBy === 'agent' ? sourceLabel(key) : categoryLabel(key);
-      const somaR = Math.max(12, Math.min(18, 11 + Math.sqrt(list.length) * 1.8));
+      const somaR = Math.max(11, Math.min(16, 10 + Math.sqrt(list.length) * 1.5));
 
       const clusterNode = {
         id: `cluster:${key}`,
@@ -220,44 +212,41 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
         color,
         ringColor: color,
         label,
-        sublabel: `${list.length}`,
         count: list.length,
-        dendrites: makeDendrites(`cluster:${key}`, 6, somaR),
       };
       nodes.push(clusterNode);
       nodeMap.set(clusterNode.id, clusterNode);
 
-      // Curved axon from Core -> Cluster Soma
-      const midX = cx * 0.5;
-      const midY = cy * 0.5;
-      const perpX = -cy * 0.14 * (gi % 2 === 0 ? 1 : -1);
-      const perpY = cx * 0.14 * (gi % 2 === 0 ? 1 : -1);
+      // Gentle curved primary axon Core -> Cluster
+      const perpX = -cy * 0.09 * (gi % 2 === 0 ? 1 : -1);
+      const perpY = cx * 0.09 * (gi % 2 === 0 ? 1 : -1);
       edges.push({
         id: `e:core:${key}`,
         from: core.id,
         to: clusterNode.id,
         kind: 'core',
-        cpX: midX + perpX,
-        cpY: midY + perpY,
+        cpX: cx * 0.5 + perpX,
+        cpY: cy * 0.5 + perpY,
         color,
-        weight: 2,
+        weight: 1.75,
       });
 
-      // Arrange memory neurons organically around their cluster soma (outward fan / golden spiral)
-      const fanSpread = Math.min(Math.PI * 1.45, Math.max(Math.PI * 0.55, list.length * 0.34));
+      // Place memory neurons in clean concentric arcs facing outward (prevents overlap)
+      const perRing = 6;
+      const spread = Math.min(Math.PI * 1.2, Math.max(Math.PI * 0.5, list.length * 0.28));
       list.forEach((m, mi) => {
-        const ring = Math.floor(mi / 7);
-        const posInRing = mi % 7;
-        const countInRing = Math.min(7, list.length - ring * 7);
-        const t = countInRing === 1 ? 0 : (posInRing / (countInRing - 1)) - 0.5;
-        const memAngle = angle + t * fanSpread + (hash01(`ma:${m.id}`) - 0.5) * 0.24;
-        const dist = 48 + ring * 36 + hash01(`md:${m.id}`) * 18;
+        const ring = Math.floor(mi / perRing);
+        const pos = mi % perRing;
+        const inRing = Math.min(perRing, list.length - ring * perRing);
+        const t = inRing === 1 ? 0 : (pos / (inRing - 1)) - 0.5;
+        const memAngle = angle + t * spread;
+        const dist = 58 + ring * 44;
         const mx = cx + Math.cos(memAngle) * dist;
         const my = cy + Math.sin(memAngle) * dist;
 
         const srcKey = sourceKey(m);
         const srcColor = SOURCE_COLORS[srcKey] || '#71717a';
-        const r = Math.max(5.5, Math.min(10.5, 5.5 + Math.log2(1 + (m.content?.length || 60) / 90) * 1.3));
+        const r = Math.max(5.5, Math.min(8.5, 5.5 + Math.log2(1 + (m.content?.length || 60) / 140)));
 
         const memNode = {
           id: m.id,
@@ -268,20 +257,21 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
           r,
           color: srcColor,
           ringColor: color,
-          label: m.title || 'Untitled memory',
+          label: m.title || 'Untitled note',
+          shortNote: makeShortNote(m, 22),
+          snippet: String(m.content || '').replace(/\s+/g, ' ').trim(),
           sublabel: sourceLabel(srcKey),
           memory: m,
           tags: Array.isArray(m.tags) ? m.tags.map(tg => String(tg).toLowerCase()) : [],
-          dendrites: makeDendrites(m.id, 4, r),
         };
         nodes.push(memNode);
         nodeMap.set(memNode.id, memNode);
         memNodes.push(memNode);
 
-        // Dendritic axon from Cluster Soma -> Memory Neuron
+        // Clean dendrite curve Cluster -> Memory
         const dx = mx - cx;
         const dy = my - cy;
-        const bend = (hash01(`eb:${m.id}`) - 0.5) * 0.32;
+        const bend = (t >= 0 ? 1 : -1) * 0.14;
         edges.push({
           id: `e:${key}:${m.id}`,
           from: clusterNode.id,
@@ -290,12 +280,12 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
           cpX: cx + dx * 0.5 - dy * bend,
           cpY: cy + dy * 0.5 + dx * bend,
           color,
-          weight: 1.25,
+          weight: 1.1,
         });
       });
     });
 
-    // 3. Cross-Cluster Synapses (memories sharing a meaningful tag)
+    // 3. Minimal, high-signal cross-synapses (capped at 16 so the map stays clean)
     const tagBuckets = new Map();
     const skipTags = new Set(['auto', 'command', 'global', 'session', 'chat', 'team']);
     for (const mn of memNodes) {
@@ -308,11 +298,10 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
 
     const seenPairs = new Set();
     let crossCount = 0;
-    const MAX_CROSS = 48;
+    const MAX_CROSS = 16;
     for (const [tag, list] of tagBuckets.entries()) {
       if (list.length < 2 || crossCount >= MAX_CROSS) continue;
-      // Chain up to 5 neurons per shared tag so synapses stay clean and legible
-      const capped = list.slice(0, 6);
+      const capped = list.slice(0, 4);
       for (let i = 0; i < capped.length - 1 && crossCount < MAX_CROSS; i++) {
         const a = capped[i];
         const b = capped[i + 1];
@@ -320,17 +309,14 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
         const pairKey = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
         if (seenPairs.has(pairKey)) continue;
         seenPairs.add(pairKey);
-        const midX = (a.x + b.x) * 0.5;
-        const midY = (a.y + b.y) * 0.5;
-        // Pull cross-synapse gently toward center so it curves organically
         edges.push({
           id: `syn:${pairKey}`,
           from: a.id,
           to: b.id,
           kind: 'synapse',
           tag,
-          cpX: midX * 0.82,
-          cpY: midY * 0.82,
+          cpX: ((a.x + b.x) * 0.5) * 0.85,
+          cpY: ((a.y + b.y) * 0.5) * 0.85,
           color: a.color,
           weight: 0.9,
         });
@@ -338,17 +324,17 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
       }
     }
 
-    // 4. Seed live action-potential pulses traveling along axons & synapses
-    const pulseCount = Math.min(28, Math.max(8, Math.floor(edges.length * 0.35)));
+    // 4. Calm action-potential pulses (10-14 smooth signals)
+    const pulseCount = Math.min(14, Math.max(6, Math.floor(edges.length * 0.22)));
     for (let i = 0; i < pulseCount && edges.length > 0; i++) {
       const edgeIdx = Math.floor(hash01(`pulse:${i}:${edges.length}`) * edges.length);
       const e = edges[edgeIdx];
       pulses.push({
         edgeIdx,
         t: hash01(`pt:${i}`),
-        speed: e.kind === 'core' ? 0.32 + hash01(`ps:${i}`) * 0.22 : 0.24 + hash01(`ps:${i}`) * 0.26,
+        speed: e.kind === 'core' ? 0.24 : 0.18,
         color: e.color,
-        size: e.kind === 'core' ? 3.2 : 2.3,
+        size: e.kind === 'core' ? 2.8 : 2.1,
       });
     }
 
@@ -362,14 +348,19 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
     };
   }
 
+  function worldToScreen(wx, wy) {
+    return {
+      x: wx * cam.scale + width / 2 + cam.x,
+      y: wy * cam.scale + height / 2 + cam.y,
+    };
+  }
+
   function getConnectedSet(node) {
     if (!node) return null;
     const set = new Set([node.id]);
     if (node.kind === 'cluster') {
       set.add('__core__');
-      for (const n of nodes) {
-        if (n.groupKey === node.groupKey) set.add(n.id);
-      }
+      for (const n of nodes) if (n.groupKey === node.groupKey) set.add(n.id);
     }
     for (const e of edges) {
       if (e.from === node.id) set.add(e.to);
@@ -378,61 +369,43 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
     return set;
   }
 
-  function drawNeuronSoma(n, theme, isHot, isDim) {
+  function drawNeuron(n, theme, isHot, isDim) {
     ctx.save();
-    ctx.globalAlpha = isDim ? 0.22 : 1;
+    ctx.globalAlpha = isDim ? 0.18 : 1;
 
-    // 1. Short organic dendritic spines around the soma
-    ctx.strokeStyle = n.ringColor;
-    ctx.lineWidth = n.kind === 'core' ? 1.4 : n.kind === 'cluster' ? 1.15 : 0.85;
-    ctx.globalAlpha = isDim ? 0.1 : (isHot ? 0.85 : 0.38);
-    for (const d of n.dendrites) {
-      const x1 = n.x + Math.cos(d.angle) * (n.r * 0.9);
-      const y1 = n.y + Math.sin(d.angle) * (n.r * 0.9);
-      const x2 = n.x + Math.cos(d.angle) * d.len;
-      const y2 = n.y + Math.sin(d.angle) * d.len;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      // Tiny dendritic fork tip for core & cluster neurons
-      if (n.kind !== 'memory') {
-        const fx = x2 + Math.cos(d.angle + d.forkAngle) * (n.r * 0.45);
-        const fy = y2 + Math.sin(d.angle + d.forkAngle) * (n.r * 0.45);
-        ctx.lineTo(fx, fy);
-      }
-      ctx.stroke();
-    }
-
-    // 2. Outer cell membrane ring (flat solid, zero gradient)
-    ctx.globalAlpha = isDim ? 0.2 : 1;
+    // Clean outer membrane ring
     ctx.beginPath();
     ctx.arc(n.x, n.y, n.r + (isHot ? 3.5 : 2), 0, Math.PI * 2);
     ctx.fillStyle = theme.surface;
     ctx.fill();
     ctx.lineWidth = isHot ? 2 : 1.25;
-    ctx.strokeStyle = isHot ? n.color : n.ringColor;
+    ctx.strokeStyle = isHot ? theme.accent : n.ringColor;
     ctx.stroke();
 
-    // 3. Solid neuron soma body
+    // Solid soma core
     ctx.beginPath();
     ctx.arc(n.x, n.y, n.r, 0, Math.PI * 2);
     ctx.fillStyle = n.kind === 'memory' ? n.color : theme.surface2;
     ctx.fill();
 
-    // 4. Inner nucleus (for core & cluster somas, or bright center dot for selected memory)
+    // Crisp nucleus for core & clusters, highlight dot for active memory
     if (n.kind === 'core' || n.kind === 'cluster') {
       ctx.beginPath();
-      ctx.arc(n.x, n.y, n.r * 0.52, 0, Math.PI * 2);
+      ctx.arc(n.x, n.y, n.r * 0.5, 0, Math.PI * 2);
       ctx.fillStyle = n.color;
       ctx.fill();
     } else if (isHot) {
       ctx.beginPath();
-      ctx.arc(n.x, n.y, Math.max(2, n.r * 0.35), 0, Math.PI * 2);
+      ctx.arc(n.x, n.y, Math.max(2, n.r * 0.34), 0, Math.PI * 2);
       ctx.fillStyle = theme.text;
       ctx.fill();
     }
 
     ctx.restore();
+  }
+
+  function boxesOverlap(a, b) {
+    return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
   }
 
   function draw() {
@@ -451,18 +424,6 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
       return;
     }
 
-    // Subtle neural tissue dot grid in background
-    ctx.fillStyle = theme.border;
-    const gridStep = 28;
-    const offX = ((cam.x % gridStep) + gridStep) % gridStep;
-    const offY = ((cam.y % gridStep) + gridStep) % gridStep;
-    for (let gx = offX; gx < width; gx += gridStep) {
-      for (let gy = offY; gy < height; gy += gridStep) {
-        ctx.fillRect(gx, gy, 1, 1);
-      }
-    }
-
-    // Active highlight set (hover takes priority, else focused cluster, else selected memory)
     const activeNode = hoveredNode
       || (focusedClusterKey ? nodeMap.get(`cluster:${focusedClusterKey}`) : null)
       || (selectedId ? nodeMap.get(selectedId) : null);
@@ -472,7 +433,7 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
     ctx.translate(width / 2 + cam.x, height / 2 + cam.y);
     ctx.scale(cam.scale, cam.scale);
 
-    // 1. Axons & Synapses (curved organic Bézier fibers)
+    // 1. Clean Curved Axons & Synapses
     for (const e of edges) {
       const a = nodeMap.get(e.from);
       const b = nodeMap.get(e.to);
@@ -485,134 +446,178 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
       ctx.moveTo(a.x, a.y);
       ctx.quadraticCurveTo(e.cpX, e.cpY, b.x, b.y);
       ctx.strokeStyle = isHot ? e.color : (e.kind === 'synapse' ? theme.borderStrong : e.color);
-      ctx.lineWidth = isHot ? e.weight + 0.9 : e.weight;
+      ctx.lineWidth = isHot ? e.weight + 0.8 : e.weight;
       ctx.globalAlpha = isDim
-        ? 0.08
+        ? 0.06
         : isHot
-          ? 0.9
-          : (e.kind === 'core' ? 0.42 : e.kind === 'dendrite' ? 0.34 : 0.22);
+          ? 0.92
+          : (e.kind === 'core' ? 0.36 : e.kind === 'dendrite' ? 0.28 : 0.16);
       if (e.kind === 'synapse') ctx.setLineDash([4, 4]);
       ctx.stroke();
       ctx.restore();
     }
 
-    // 2. Action-Potential Pulses (traveling neural signals)
+    // 2. Calm Neural Pulses
     for (const p of pulses) {
       const e = edges[p.edgeIdx];
       if (!e) continue;
       const a = nodeMap.get(e.from);
       const b = nodeMap.get(e.to);
       if (!a || !b) continue;
-      const isHot = connected ? (connected.has(e.from) && connected.has(e.to)) : true;
-      if (connected && !isHot) continue;
+      if (connected && !(connected.has(e.from) && connected.has(e.to))) continue;
 
       const pt = quadPoint(a, { x: e.cpX, y: e.cpY }, b, p.t);
       ctx.save();
       ctx.beginPath();
-      ctx.arc(pt.x, pt.y, p.size + 1.8, 0, Math.PI * 2);
-      ctx.fillStyle = p.color;
-      ctx.globalAlpha = 0.25;
-      ctx.fill();
-
-      ctx.beginPath();
       ctx.arc(pt.x, pt.y, p.size, 0, Math.PI * 2);
       ctx.fillStyle = p.color;
-      ctx.globalAlpha = 0.95;
+      ctx.globalAlpha = 0.9;
       ctx.fill();
       ctx.restore();
     }
 
-    // 3. Draw Neurons (memories first, then clusters, then central cortex on top)
+    // 3. Draw Neurons
     for (const kind of ['memory', 'cluster', 'core']) {
       for (const n of nodes) {
         if (n.kind !== kind) continue;
         const isHot = hoveredNode?.id === n.id || selectedId === n.id || (focusedClusterKey && n.id === `cluster:${focusedClusterKey}`);
         const isDim = connected && !connected.has(n.id);
-        drawNeuronSoma(n, theme, isHot, isDim);
-      }
-    }
-
-    // 4. Crisp Labels (core + clusters always, memory labels when zoomed in or hovered/selected)
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'top';
-    for (const n of nodes) {
-      const isHot = hoveredNode?.id === n.id || selectedId === n.id;
-      const isDim = connected && !connected.has(n.id);
-
-      if (n.kind === 'core') {
-        ctx.save();
-        ctx.globalAlpha = isDim ? 0.35 : 1;
-        ctx.font = '700 10px "JetBrains Mono", monospace';
-        ctx.fillStyle = theme.text;
-        ctx.fillText(n.label, n.x, n.y + n.r + 7);
-        ctx.restore();
-      } else if (n.kind === 'cluster') {
-        ctx.save();
-        ctx.globalAlpha = isDim ? 0.25 : 0.95;
-        ctx.font = '600 10px "JetBrains Mono", monospace';
-        const txt = `${n.label.toUpperCase()} · ${n.count}`;
-        const tw = ctx.measureText(txt).width + 10;
-        const ty = n.y + n.r + 6;
-        ctx.fillStyle = theme.surface;
-        ctx.strokeStyle = isHot ? n.color : theme.border;
-        ctx.lineWidth = 1;
-        ctx.fillRect(n.x - tw / 2, ty - 2, tw, 16);
-        ctx.strokeRect(n.x - tw / 2, ty - 2, tw, 16);
-        ctx.fillStyle = theme.text;
-        ctx.fillText(txt, n.x, ty + 1);
-        ctx.restore();
-      } else if (isHot || cam.scale >= 1.25) {
-        ctx.save();
-        ctx.globalAlpha = isDim ? 0.15 : 0.95;
-        ctx.font = '500 10px Inter, system-ui, sans-serif';
-        const txt = fitText(ctx, n.label, 120);
-        ctx.fillStyle = isHot ? theme.text : theme.text2;
-        ctx.fillText(txt, n.x, n.y + n.r + 5);
-        ctx.restore();
+        drawNeuron(n, theme, isHot, isDim);
       }
     }
 
     ctx.restore();
 
-    // 5. Floating HUD Tooltip for hovered memory neuron
-    if (hoveredNode?.kind === 'memory') {
-      const m = hoveredNode.memory;
-      const pad = 10;
-      const boxW = Math.min(280, width - 24);
+    // 4. Screen-space crisp Short Notes (collision-free pills so text never overlaps!)
+    const placed = [];
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+
+    // Core & Cluster badges first (highest priority)
+    for (const n of nodes) {
+      if (n.kind === 'memory') continue;
+      const isHot = hoveredNode?.id === n.id || (focusedClusterKey && n.id === `cluster:${focusedClusterKey}`);
+      const isDim = connected && !connected.has(n.id);
+      const sp = worldToScreen(n.x, n.y);
+      const txt = n.kind === 'core' ? n.label : `${n.label} · ${n.count}`;
+
+      ctx.font = n.kind === 'core'
+        ? '700 10px "JetBrains Mono", monospace'
+        : '600 10px "JetBrains Mono", monospace';
+      const tw = ctx.measureText(txt).width + 12;
+      const th = 18;
+      const bx = sp.x - tw / 2;
+      const by = sp.y + n.r * cam.scale + 7;
+
+      ctx.save();
+      ctx.globalAlpha = isDim ? 0.25 : 0.96;
+      ctx.fillStyle = theme.surface;
+      ctx.strokeStyle = isHot ? theme.accent : (n.kind === 'core' ? theme.accent : theme.border);
+      ctx.lineWidth = 1;
+      ctx.fillRect(bx, by, tw, th);
+      ctx.strokeRect(bx, by, tw, th);
+      ctx.fillStyle = n.kind === 'core' ? theme.accent : theme.text;
+      ctx.fillText(txt, sp.x, by + th / 2 + 0.5);
+      ctx.restore();
+      placed.push({ x: bx - 3, y: by - 3, w: tw + 6, h: th + 6 });
+    }
+
+    // Memory short-note labels (active/hovered first, then clean non-overlapping notes)
+    const memList = nodes
+      .filter(n => n.kind === 'memory')
+      .sort((a, b) => {
+        const aHot = (hoveredNode?.id === a.id || selectedId === a.id) ? 1 : 0;
+        const bHot = (hoveredNode?.id === b.id || selectedId === b.id) ? 1 : 0;
+        return bHot - aHot;
+      });
+
+    ctx.font = '500 10.5px Inter, system-ui, sans-serif';
+    for (const n of memList) {
+      const isHot = hoveredNode?.id === n.id || selectedId === n.id;
+      const isDim = connected && !connected.has(n.id);
+      if (isDim && !isHot) continue;
+
+      const sp = worldToScreen(n.x, n.y);
+      if (sp.x < -40 || sp.x > width + 40 || sp.y < -20 || sp.y > height + 20) continue;
+
+      const txt = n.shortNote;
+      const tw = ctx.measureText(txt).width + 10;
+      const th = 16;
+      const bx = sp.x - tw / 2;
+      const by = sp.y + n.r * cam.scale + 6;
+      const box = { x: bx - 2, y: by - 2, w: tw + 4, h: th + 4 };
+
+      if (!isHot && placed.some(p => boxesOverlap(p, box))) continue;
+      placed.push(box);
+
+      ctx.save();
+      ctx.globalAlpha = isHot ? 1 : 0.88;
+      ctx.fillStyle = theme.surface;
+      ctx.strokeStyle = isHot ? n.color : theme.border;
+      ctx.lineWidth = isHot ? 1.25 : 1;
+      ctx.fillRect(bx, by, tw, th);
+      ctx.strokeRect(bx, by, tw, th);
+      ctx.fillStyle = isHot ? theme.text : theme.text2;
+      ctx.fillText(txt, sp.x, by + th / 2 + 0.5);
+      ctx.restore();
+    }
+
+    // 5. Compact Top-Left Short Guide Pill
+    const guideText = 'Lime = Brain · Rings = Clusters · Click any note to inspect';
+    ctx.font = '500 10px "JetBrains Mono", monospace';
+    const gw = ctx.measureText(guideText).width + 16;
+    ctx.fillStyle = theme.surface;
+    ctx.strokeStyle = theme.border;
+    ctx.lineWidth = 1;
+    ctx.fillRect(12, 12, gw, 22);
+    ctx.strokeRect(12, 12, gw, 22);
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = theme.muted;
+    ctx.fillText(guideText, 20, 23);
+
+    // 6. Crisp Bottom-Left Short Note Card on hover/select
+    const cardNode = hoveredNode?.kind === 'memory'
+      ? hoveredNode
+      : (selectedId && nodeMap.get(selectedId)?.kind === 'memory' ? nodeMap.get(selectedId) : null);
+
+    if (cardNode) {
+      const m = cardNode.memory;
+      const boxW = Math.min(310, width - 24);
       const boxH = 68;
       const bx = 12;
       const by = height - boxH - 12;
+
       ctx.fillStyle = theme.surface;
-      ctx.strokeStyle = hoveredNode.color;
+      ctx.strokeStyle = cardNode.color;
       ctx.lineWidth = 1.5;
       ctx.fillRect(bx, by, boxW, boxH);
       ctx.strokeRect(bx, by, boxW, boxH);
 
-      // Left solid brand stripe
-      ctx.fillStyle = hoveredNode.color;
+      ctx.fillStyle = cardNode.color;
       ctx.fillRect(bx, by, 3, boxH);
 
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
-      ctx.font = '600 11.5px Inter, system-ui, sans-serif';
+      ctx.font = '600 12px Inter, system-ui, sans-serif';
       ctx.fillStyle = theme.text;
-      ctx.fillText(fitText(ctx, m.title || 'Untitled', boxW - 22), bx + pad + 2, by + 9);
+      ctx.fillText(fitText(ctx, m.title || 'Untitled note', boxW - 22), bx + 12, by + 9);
 
       ctx.font = '500 10px "JetBrains Mono", monospace';
       ctx.fillStyle = theme.muted;
-      ctx.fillText(fitText(ctx, `${hoveredNode.sublabel} · ${categoryLabel(m.category)}`, boxW - 22), bx + pad + 2, by + 26);
+      ctx.fillText(fitText(ctx, `${cardNode.sublabel} · ${categoryLabel(m.category)}`, boxW - 22), bx + 12, by + 27);
 
       ctx.font = '11px Inter, system-ui, sans-serif';
       ctx.fillStyle = theme.text2;
-      ctx.fillText(fitText(ctx, String(m.content || '').replace(/\s+/g, ' '), boxW - 22), bx + pad + 2, by + 44);
+      ctx.fillText(fitText(ctx, cardNode.snippet || 'No details.', boxW - 22), bx + 12, by + 44);
     }
 
-    // Subtle pan/zoom hint in bottom-right
+    // Bottom-right controls hint
     ctx.font = '500 10px "JetBrains Mono", monospace';
     ctx.fillStyle = theme.muted;
     ctx.textAlign = 'right';
     ctx.textBaseline = 'bottom';
-    ctx.fillText('Drag to pan · Scroll to zoom · Double-click to reset', width - 12, height - 10);
+    ctx.fillText('Drag to pan · Scroll to zoom · Double-click reset', width - 12, height - 10);
 
     ctx.restore();
   }
@@ -629,12 +634,11 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
       p.t += p.speed * dt;
       if (p.t >= 1) {
         p.t = 0;
-        // Hop occasionally to another random axon so activity looks organic
         if (edges.length > 0 && Math.random() < 0.35) {
           p.edgeIdx = Math.floor(Math.random() * edges.length);
           const e = edges[p.edgeIdx];
           p.color = e.color;
-          p.size = e.kind === 'core' ? 3.2 : 2.3;
+          p.size = e.kind === 'core' ? 2.8 : 2.1;
         }
       }
     }
@@ -658,10 +662,9 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
 
   function hitTest(sx, sy) {
     const w = screenToWorld(sx, sy);
-    // Check memory neurons and clusters (top-most first)
     for (let i = nodes.length - 1; i >= 0; i--) {
       const n = nodes[i];
-      const hitR = n.r + 6 / cam.scale;
+      const hitR = n.r + 7 / cam.scale;
       const dx = w.x - n.x;
       const dy = w.y - n.y;
       if (dx * dx + dy * dy <= hitR * hitR) return n;
@@ -720,6 +723,7 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
         selectedId = null;
       } else {
         focusedClusterKey = null;
+        selectedId = null;
       }
       if (!rafId) draw();
     }
@@ -740,7 +744,6 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
     const before = screenToWorld(p.x, p.y);
     const factor = e.deltaY < 0 ? 1.12 : 0.89;
     cam.scale = Math.max(0.45, Math.min(2.6, cam.scale * factor));
-    // Zoom toward cursor
     cam.x = p.x - width / 2 - before.x * cam.scale;
     cam.y = p.y - height / 2 - before.y * cam.scale;
     if (!rafId) draw();
@@ -749,6 +752,7 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
   canvas.addEventListener('dblclick', () => {
     cam = { x: 0, y: 0, scale: 1 };
     focusedClusterKey = null;
+    selectedId = null;
     if (!rafId) draw();
   });
 
