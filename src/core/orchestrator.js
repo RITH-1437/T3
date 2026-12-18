@@ -48,6 +48,7 @@ export class Orchestrator {
     this._activeSlots = 0;
     this._slotQueue = [];
     this._agentRunCounts = new Map(); // agentId -> concurrent runs (an agent can answer a question while working)
+    this._sessionAgentLeases = new Map(); // agentId -> sessionId currently owning this agent
     this._compactingSessions = new Set();
   }
 
@@ -96,6 +97,107 @@ export class Orchestrator {
       } catch {}
     }
     if (ctrl) ctrl.spawnedClones = [];
+  }
+
+  /** Returns another sessionId currently running or leasing `agentId`, or null if free for `sessionId`. */
+  _getOtherSessionUsingAgent(agentId, sessionId = null) {
+    if (!agentId) return null;
+    for (const meta of this.activeRuns.values()) {
+      if (meta.agentId === agentId && meta.sessionId && meta.sessionId !== sessionId) {
+        return meta.sessionId;
+      }
+    }
+    const leasedBy = this._sessionAgentLeases.get(agentId);
+    if (leasedBy && leasedBy !== sessionId) return leasedBy;
+    return null;
+  }
+
+  _reserveSessionAgent(agentId, sessionId) {
+    if (!agentId || !sessionId || agentId === 't3') return false;
+    const other = this._getOtherSessionUsingAgent(agentId, sessionId);
+    if (other) return false;
+    this._sessionAgentLeases.set(agentId, sessionId);
+    return true;
+  }
+
+  _releaseSessionLeases(sessionId, onlyAgentId = null) {
+    if (!sessionId) return;
+    for (const [aid, owner] of [...this._sessionAgentLeases.entries()]) {
+      if (owner !== sessionId) continue;
+      if (onlyAgentId && aid !== onlyAgentId) continue;
+      // Keep lease if this session still has an active run on this agent
+      let stillActive = false;
+      for (const meta of this.activeRuns.values()) {
+        if (meta.agentId === aid && meta.sessionId === sessionId) { stillActive = true; break; }
+      }
+      if (!stillActive) this._sessionAgentLeases.delete(aid);
+    }
+  }
+
+  /**
+   * Guarantee that two different sessions never work on the same agent instance simultaneously.
+   * If `requestedAgentId` is currently working in another session, assigns an isolated shadow clone
+   * (auto-cleaned when the session ends) or another free agent not used by any other session.
+   */
+  _resolveSessionIsolatedAgent(requestedAgentId, sessionId, { allowClone = true } = {}) {
+    const requested = this.store.getAgent(requestedAgentId);
+    if (!requested) return { ok: false, reason: 'missing_agent', error: `Agent not found: ${requestedAgentId}` };
+    if (!sessionId) return { ok: true, agent: requested, isolated: false };
+
+    const otherSessionId = this._getOtherSessionUsingAgent(requested.id, sessionId);
+    if (!otherSessionId) {
+      this._reserveSessionAgent(requested.id, sessionId);
+      return { ok: true, agent: requested, isolated: false };
+    }
+
+    const baseId = this.registry.baseAgentId(requested.id);
+    const allAgents = this.registry.list();
+
+    // 1. Reuse an existing clone of the same base agent already owned by this session or free
+    const reusableClone = allAgents.find(a =>
+      a.type === 'clone' &&
+      a.parent_id === baseId &&
+      this.registry.canAcceptWork(a) &&
+      !this._getOtherSessionUsingAgent(a.id, sessionId)
+    );
+    if (reusableClone) {
+      this._reserveSessionAgent(reusableClone.id, sessionId);
+      return { ok: true, agent: reusableClone, isolated: true, reason: 'reused_clone', originalId: requested.id, otherSessionId };
+    }
+
+    // 2. Spawn a dedicated shadow clone for this session (auto-cleaned when session ends)
+    if (allowClone) {
+      try {
+        const clone = this.registry.createClone(baseId, { maxClonesPerAgent: this.getSettings().maxClonesPerAgent });
+        const ctrl = this._getSessionCtrl(sessionId);
+        ctrl.spawnedClones = ctrl.spawnedClones || [];
+        ctrl.spawnedClones.push(clone.id);
+        this.audit('t3', 'clone.created', 'agent', clone.id, { parentId: baseId, sessionId, reason: 'session_isolation', busyInSession: otherSessionId });
+        emit('agent:update', clone);
+        this._reserveSessionAgent(clone.id, sessionId);
+        return { ok: true, agent: clone, isolated: true, reason: 'spawned_clone', originalId: requested.id, otherSessionId };
+      } catch {
+        // Max clones reached — fall through to another free agent
+      }
+    }
+
+    // 3. Fallback: pick another available agent not currently working in any other session
+    const freeAlt = allAgents.find(a =>
+      a.id !== requested.id &&
+      this.registry.canAcceptWork(a) &&
+      !this._getOtherSessionUsingAgent(a.id, sessionId)
+    );
+    if (freeAlt) {
+      this._reserveSessionAgent(freeAlt.id, sessionId);
+      return { ok: true, agent: freeAlt, isolated: true, reason: 'alternate_agent', originalId: requested.id, otherSessionId };
+    }
+
+    return {
+      ok: false,
+      reason: 'agent_busy_other_session',
+      otherSessionId,
+      error: `Agent @${requested.id} is currently working in another session (${otherSessionId}) and no isolated clone or free agent is available.`,
+    };
   }
 
   getSettings() {
@@ -646,18 +748,21 @@ export class Orchestrator {
 
   _pickAgents(text, agents, mode) {
     const available = agents.filter(a => this.registry.canAcceptWork(a));
+    // Prefer agents that are NOT currently working in another session
+    const freeAvailable = available.filter(a => !this._getOtherSessionUsingAgent(a.id, null));
+    const pool = freeAvailable.length > 0 ? freeAvailable : available;
     if (mode === 'collaborative') {
-      if (available.length > 0) return available.map(a => a.id);
+      if (pool.length > 0) return pool.map(a => a.id);
       return agents.map(a => a.id).slice(0, 3);
     }
     const t = text.toLowerCase();
     const picks = [];
-    const has = (id) => agents.some(a => a.id === id);
+    const has = (id) => pool.some(a => a.id === id);
     if (/(review|audit|test|bug|fix|refactor|code)/.test(t) && has('codex')) picks.push('codex');
     if (/(analy|plan|design|doc|explain|architect|research)/.test(t) && has('claude')) picks.push('claude');
     if (/(research|build|app|ui|prototype|browser|terminal)/.test(t) && has('agy')) picks.push('agy');
     if (picks.length === 0) {
-      const idle = agents.find(a => this.registry.canAcceptWork(a));
+      const idle = pool[0] || agents.find(a => this.registry.canAcceptWork(a));
       picks.push(idle?.id || agents[0]?.id || 'codex');
     }
     return [...new Set(picks)].slice(0, 3);
@@ -1026,6 +1131,7 @@ export class Orchestrator {
     }
     // Abort any individual active runs tied to this session
     this._abortSessionRuns(session, reason);
+    this._releaseSessionLeases(sessionId);
     this.workspaceGuard.cleanupSession(sessionId);
     this._cleanupSessionClones(sessionId, session.plan?.spawnedCloneIds);
     const ts = now();
@@ -1312,9 +1418,13 @@ export class Orchestrator {
       return { message: msg, dispatchedTo: 't3', redirected: true };
     }
 
-    // Session is finished or idle: CEO T3 picks the best participant to handle this follow-up!
+    // Session is finished or idle: CEO T3 picks the best participant NOT busy in another session!
     const participants = (session.participants || []).map(id => this.store.getAgent(id)).filter(Boolean);
-    const chosen = participants.find(a => this.registry.canAcceptWork(a)) || this.registry.list().find(a => a.type === 'original' && this.registry.canAcceptWork(a));
+    const chosen =
+      participants.find(a => this.registry.canAcceptWork(a) && !this._getOtherSessionUsingAgent(a.id, sessionId)) ||
+      this.registry.list().find(a => a.type === 'original' && this.registry.canAcceptWork(a) && !this._getOtherSessionUsingAgent(a.id, sessionId)) ||
+      participants.find(a => this.registry.canAcceptWork(a)) ||
+      this.registry.list().find(a => a.type === 'original' && this.registry.canAcceptWork(a));
     if (chosen) {
       this._dispatchDirectTurn(session, chosen.id, text, { channel: 'team', role: 'Follow-up Turn', silentAssign: true }).catch(() => {});
       return { message: msg, dispatchedTo: chosen.id };
@@ -1394,6 +1504,13 @@ export class Orchestrator {
     const steps = Array.isArray(plan.steps) ? plan.steps.map(s => ({ ...s })) : [];
     const outputs = new Map(); // stepId -> output
     const allConflicts = [];
+
+    // Reserve free planned participants for this session so concurrent sessions don't double-book them
+    if (sessionId) {
+      for (const pid of (plan.participants || [])) {
+        this._reserveSessionAgent(pid, sessionId);
+      }
+    }
 
     try {
       const pending = new Set(steps.map(s => s.id));
@@ -1564,6 +1681,7 @@ export class Orchestrator {
       return this.store.getTask(taskId);
     } finally {
       if (sessionId) {
+        this._releaseSessionLeases(sessionId);
         this.workspaceGuard.cleanupSession(sessionId);
         this._cleanupSessionClones(sessionId, plan.spawnedCloneIds);
       }
@@ -1582,12 +1700,41 @@ export class Orchestrator {
 
   async _executeStep(task, step, outputs, opts = {}) {
     const sessionId = opts.sessionId ?? task.session_id ?? null;
-    const agent = this.store.getAgent(step.agentId);
-    if (!agent) {
-      return { ok: false, status: 'missing_agent', error: `Agent not found: ${step.agentId}`, agentId: step.agentId };
+    const resolved = this._resolveSessionIsolatedAgent(step.agentId, sessionId, { allowClone: true });
+    if (!resolved.ok) {
+      if (sessionId && resolved.reason === 'agent_busy_other_session') {
+        this.postCollabMessage({
+          session_id: sessionId,
+          task_id: task.id,
+          channel: 'team',
+          from_agent_id: 't3',
+          to_agent_id: 'user',
+          kind: 'system',
+          content: resolved.error,
+          metadata: { stepId: step.id, busyInSession: resolved.otherSessionId },
+        });
+      }
+      return { ok: false, status: resolved.reason || 'missing_agent', error: resolved.error, agentId: step.agentId };
+    }
+    const agent = resolved.agent;
+    if (resolved.isolated) {
+      step.agentId = agent.id;
+      if (sessionId) {
+        this.postCollabMessage({
+          session_id: sessionId,
+          task_id: task.id,
+          channel: 'team',
+          from_agent_id: 't3',
+          to_agent_id: agent.id,
+          kind: 'system',
+          content: `Session isolation: @${resolved.originalId} is working in another session, so this session is using @${agent.id} instead.`,
+          metadata: { originalId: resolved.originalId, isolatedAgentId: agent.id, reason: resolved.reason },
+        });
+      }
     }
     const adapter = this.registry.adapterFor(agent.id);
     if (!adapter) {
+      this._releaseSessionLeases(sessionId, agent.id);
       return { ok: false, status: 'no_adapter', error: `No adapter for agent ${agent.id}`, agentId: agent.id };
     }
 
@@ -1933,6 +2080,14 @@ export class Orchestrator {
     } finally {
       finishAgentRun();
       this.activeRuns.delete(run.id);
+      if (sessionId) {
+        const sess = this.store.getSession(sessionId);
+        // Release direct-chat/finished-session lease right away; active multi-step sessions release in runTask finally
+        if (!sess || FINISHED_STATUSES.has(sess.status)) {
+          this._releaseSessionLeases(sessionId, agent.id);
+          this._cleanupSessionClones(sessionId);
+        }
+      }
       opts.signal?.removeEventListener('abort', onParentAbort);
       releaseSlot();
     }
