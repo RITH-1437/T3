@@ -538,14 +538,14 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
           ? 'Message team, redirect CEO T3, or @claude / @agy / @opencode directly...'
           : 'Describe your task for CEO T3... (Enter to launch, Shift+Enter for newline)';
       }
-      if (submitBtn) submitBtn.textContent = (collab.activeSession && !collab.composerNewMode) ? 'Send' : 'Launch Team';
+      if (submitBtn) submitBtn.textContent = 'Send';
     } else {
       const aid = collab.channel.slice('agent:'.length);
       if (header) header.textContent = `@${aid} — ${agentLabel(aid)}`;
       if (sub) sub.textContent = `Direct individual conversation with ${agentLabel(aid)} (shared second brain active)`;
       if (backBtn) backBtn.hidden = false;
       if (composerInput) composerInput.placeholder = `Send a direct instruction or question to ${agentLabel(aid)}...`;
-      if (submitBtn) submitBtn.textContent = `Send to ${agentLabel(aid)}`;
+      if (submitBtn) submitBtn.textContent = 'Send';
     }
 
     if (!stream) return;
