@@ -1842,3 +1842,6 @@ textarea { resize: vertical; min-height: 84px; line-height: 1.5; }
 .msg-copy-btn:hover { color: var(--text); border-color: var(--border-strong); background: var(--surface-3); }
 .msg-copy-btn.copied { color: #34d399; border-color: var(--ok-border); background: var(--ok-soft); }
 .msg-time-col { display: flex; flex-direction: column; align-items: flex-end; gap: 6px; }
+
+.chat-msg-dur { font-family: var(--mono); font-size: 10px; color: var(--muted-2); padding: 0 5px; border: 1px solid var(--border); border-radius: 4px; }
+.chat-msg-dur.slow { color: var(--warn); border-color: var(--warn-border); }

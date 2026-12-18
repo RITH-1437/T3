@@ -1,9 +1,9 @@
 import { uid, now } from '../db/db.js';
 import { emit } from './events.js';
 import { sanitizeForMemory, shouldRequireApproval, evaluateObjectiveSafety } from './policy.js';
-import { short } from './utils.js';
+import { short, oneLine } from './utils.js';
 import { WorkspaceGuard, snapshotDirectory } from './workspace_guard.js';
-import { parseAgentDirectives, buildCollaborationPrompt, resolveTargetMention, cleanAgentReply, CONCISE_REPLY_RULE } from './agent_communicator.js';
+import { parseAgentDirectives, stripDirectiveLines, buildCollaborationPrompt, resolveTargetMention, cleanAgentReply, CONCISE_REPLY_RULE } from './agent_communicator.js';
 import { CONTROL_COMMANDS, parseControlCommand, executeControlCommand } from './commands.js';
 import { MCPManager } from './mcp.js';
 import {
@@ -918,7 +918,7 @@ export class Orchestrator {
       const resolvedWorkspace = opts.workspace || this.getSettings().workspaceRoot;
       const readyAgents = this.registry.list().filter(a => a.type === 'original' && a.status !== 'offline');
       const recentMems = this.store.listMemories({ limit: 8 });
-      const uniqueTitles = [...new Set(recentMems.map(m => short(m.title, 44)))].slice(0, 3);
+      const uniqueTitles = [...new Set(recentMems.map(m => oneLine(m.title, 44)))].slice(0, 3);
       const totalMems = this.store.stats()?.memories || recentMems.length;
       const sessionId = uid('sess');
       const task = this.store.createTask({
@@ -1293,6 +1293,75 @@ export class Orchestrator {
     return { deleted: ids.length, ids, kept };
   }
 
+  /** A session is active while its plan runs or any of its agent runs is still live. */
+  _isSessionActive(session) {
+    if (['planning', 'running', 'paused'].includes(session.status)) return true;
+    for (const meta of this.activeRuns.values()) {
+      if (meta.sessionId === session.id || (session.task_id && meta.taskId === session.task_id)) return true;
+    }
+    return false;
+  }
+
+  _removeSession(session) {
+    this.store.deleteSession(session.id);
+    try { this.archiveStore?.deleteForSession?.(session.id); } catch {}
+    this._releaseSessionLeases(session.id);
+    this.sessionControllers.delete(session.id);
+  }
+
+  /** Delete a session with its chat, runs, logs, file changes, tasks and archives. 409 while active. */
+  deleteSession(sessionId) {
+    const session = this.store.getSession(sessionId);
+    if (!session) {
+      const err = new Error('Session not found');
+      err.status = 404;
+      throw err;
+    }
+    if (this._isSessionActive(session)) {
+      const err = new Error('Session is still running. Stop it before deleting.');
+      err.status = 409;
+      throw err;
+    }
+    this._removeSession(session);
+    this.audit('user', 'session.deleted', 'session', sessionId, { title: short(session.title, 120), status: session.status });
+    emit('session:deleted', { id: sessionId });
+    return { deleted: true, id: sessionId };
+  }
+
+  /** Delete every session that is no longer active. Returns the ids removed and how many were kept. */
+  deleteFinishedSessions() {
+    const ids = [];
+    let kept = 0;
+    for (const session of this.store.listSessions(100000)) {
+      if (this._isSessionActive(session)) { kept++; continue; }
+      this._removeSession(session);
+      ids.push(session.id);
+    }
+    if (ids.length) {
+      this.audit('user', 'session.deleted', 'session', null, { count: ids.length, bulk: true });
+      emit('session:deleted', { ids });
+    }
+    return { deleted: ids.length, ids, kept };
+  }
+
+  /** Rename a session. The title is trimmed and capped at 90 characters. */
+  renameSession(sessionId, title) {
+    const clean = String(title ?? '').replace(/\s+/g, ' ').trim().slice(0, 90);
+    if (!clean) {
+      const err = new Error('Title is required');
+      err.status = 400;
+      throw err;
+    }
+    if (!this.store.getSession(sessionId)) {
+      const err = new Error('Session not found');
+      err.status = 404;
+      throw err;
+    }
+    const updated = this.store.updateSession(sessionId, { title: clean });
+    emit('session:update', updated);
+    return updated;
+  }
+
   /** CLI permission level for a step: 'full' (no prompts/sandbox), 'write' (edit files) or 'read'. */
   _permissionFor(step) {
     const settings = this.getSettings();
@@ -1373,7 +1442,7 @@ export class Orchestrator {
         .filter(a => a.type === 'original' && a.status !== 'offline')
         .map(a => a.name);
       const recentMems = this.store.listMemories({ limit: 6 });
-      const uniqueTitles = [...new Set(recentMems.map(m => short(m.title, 36)))].slice(0, 2);
+      const uniqueTitles = [...new Set(recentMems.map(m => oneLine(m.title, 36)))].slice(0, 2);
       const brainHint = uniqueTitles.length ? ` Shared Brain: ${uniqueTitles.map(t => `\`${t}\``).join(', ')}.` : '';
       const replyText = /^(thanks|thank\s+you|thx|ok|okay|cool|nice)/i.test(text)
         ? `Got it! Let me know when you're ready for the next task.`
@@ -1765,6 +1834,7 @@ export class Orchestrator {
       stepId: step.id,
       isolate: shouldIsolate,
       track: !!step.writeCapable,
+      deferSnapshot: true, // runAndCollect snapshots after the write lock
     });
 
     // Gather live collaboration context (Shared Second Brain + Team Chat + Dependencies + Redirects)
@@ -1969,46 +2039,41 @@ export class Orchestrator {
       emit('run:completed', { run: updatedRun, sessionId, taskId: task.id, agentId: agent.id, stepId: step.id, changes: persistedChanges });
 
       const outText = result.output || result.stdout || '';
-      const cleanOut = cleanAgentReply(outText);
       const directives = parseAgentDirectives(outText);
+      // Directive lines ([DECISION], [FINDING], ...) are posted as their own messages below.
+      const cleanOut = cleanAgentReply(stripDirectiveLines(outText));
+      const hasDirectiveMessages = ['findings', 'decisions', 'questions', 'delegations']
+        .some(k => (directives[k] || []).length);
+      const durationMs = run.started_at ? Math.max(0, Date.now() - new Date(run.started_at).getTime()) : null;
       const responseKind = opts.responseKind || (step.kind === 'review' || step.kind === 'test' ? 'review' : 'output');
       const responseChannel = opts.responseChannel || 'team';
 
       const stderrClean = cleanAgentReply(result.stderr || '');
       const msgBody = result.ok
-        ? (cleanOut ? short(cleanOut, 1400) : (stderrClean ? `[notice] ${short(stderrClean, 1000)}` : `Completed [${step.phase || step.kind}] (exit 0).`))
+        ? (cleanOut ? short(cleanOut, 1400) : (stderrClean ? `[notice] ${short(stderrClean, 1000)}` : (hasDirectiveMessages ? '' : directives.memories.length ? `Saved ${directives.memories.length} note(s) to the Shared Brain.` : `${agent.name} finished but wrote no reply. Check the Terminal tab for what it did, or ask again more specifically.`)))
         : `[${result.status || 'failed'}] ${short(cleanAgentReply(result.error || 'Unknown error'), 800)}`;
 
       if (sessionId) {
-        this.postCollabMessage({
-          session_id: sessionId,
-          task_id: task.id,
-          channel: responseChannel,
-          from_agent_id: agent.id,
-          to_agent_id: opts.replyTo || 't3',
-          kind: responseKind,
-          content: msgBody,
-          metadata: {
-            stepId: step.id,
-            runId: run.id,
-            ok: result.ok,
-            exitCode: result.exitCode,
-            phase: step.phase,
-            changesCount: persistedChanges.length,
-            testResults: directives.testResults,
-          },
-        });
-        if (responseChannel === 'team') {
+        // One message only: the agent's own channel view already shows its #team replies.
+        if (msgBody) {
           this.postCollabMessage({
             session_id: sessionId,
             task_id: task.id,
-            channel: `agent:${agent.id}`,
+            channel: responseChannel,
             from_agent_id: agent.id,
-            to_agent_id: 't3',
+            to_agent_id: opts.replyTo || 't3',
             kind: responseKind,
             content: msgBody,
-            metadata: { stepId: step.id, runId: run.id, ok: result.ok },
-            mirrorToBus: false,
+            metadata: {
+              stepId: step.id,
+              runId: run.id,
+              ok: result.ok,
+              exitCode: result.exitCode,
+              phase: step.phase,
+              durationMs,
+              changesCount: persistedChanges.length,
+              testResults: directives.testResults,
+            },
           });
         }
       } else {
@@ -2032,7 +2097,7 @@ export class Orchestrator {
       }
 
       // Persist meaningful agent discovery to Shared Second Brain
-      if (result.ok && outText.trim().length > 40) {
+      if (result.ok && step.phase !== 'chat' && outText.trim().length > 40) {
         const mem = this._safeCreateMemory({
           category: 'agent_discoveries',
           title: `${agent.name}: ${short(task.objective, 80)}`,

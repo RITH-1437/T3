@@ -26,6 +26,13 @@ export function cleanAgentReply(text) {
   return s;
 }
 
+const DIRECTIVE_LINE = /^\s*\[(?:FINDING(?:\s*:\s*[a-zA-Z0-9_-]+)?|QUESTION\s+@[a-zA-Z0-9_-]+|DELEGATE\s+@[a-zA-Z0-9_-]+|DECISION|MEMORY(?:\s*:\s*[a-zA-Z0-9_-]+)?)\]\s*\S/i;
+
+/** Remove directive lines from a reply; they are posted to the chat as separate messages. */
+export function stripDirectiveLines(text) {
+  return String(text || '').split(/\r?\n/).filter(l => !DIRECTIVE_LINE.test(l)).join('\n');
+}
+
 /**
  * Parse lightweight collaboration directives from real CLI agent output.
  * Supported tags (case-insensitive, one per line):

@@ -381,6 +381,35 @@ export class Store {
   listSessions(limit = 50) {
     return this.db.prepare('SELECT * FROM collab_sessions ORDER BY updated_at DESC LIMIT ?').all(limit).map(r => this._session(r));
   }
+  /** Ids of every task that belongs to a session: its main task plus any task tagged with the session. */
+  sessionTaskIds(id) {
+    const ids = new Set(this.db.prepare('SELECT id FROM tasks WHERE session_id=?').all(id).map(r => r.id));
+    const s = this.db.prepare('SELECT task_id FROM collab_sessions WHERE id=?').get(id);
+    if (s?.task_id) ids.add(s.task_id);
+    return [...ids];
+  }
+  /**
+   * Delete a session and everything it produced in one transaction: chat messages, run logs and
+   * workspace changes cascade from the session; its tasks go with their runs and bus messages.
+   */
+  deleteSession(id) {
+    if (!this.getSession(id)) return false;
+    const taskIds = this.sessionTaskIds(id);
+    this.db.exec('BEGIN');
+    try {
+      for (const tid of taskIds) {
+        this.db.prepare('DELETE FROM messages WHERE task_id=?').run(tid);
+        this.db.prepare('UPDATE tasks SET parent_task_id=NULL WHERE parent_task_id=?').run(tid);
+      }
+      this.db.prepare('DELETE FROM collab_sessions WHERE id=?').run(id);
+      for (const tid of taskIds) this.db.prepare('DELETE FROM tasks WHERE id=?').run(tid);
+      this.db.exec('COMMIT');
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
+    return true;
+  }
   updateSession(id, patch) {
     const existing = this.getSession(id);
     if (!existing) return null;

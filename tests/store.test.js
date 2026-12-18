@@ -1,15 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { openDb } from '../src/db/db.js';
 import { Store } from '../src/db/store.js';
 
+const cleanups = [];
+test.after(() => { for (const fn of cleanups) fn(); });
+
 function makeStore() {
-  const dir = path.resolve('./data/test-tmp');
-  fs.mkdirSync(dir, { recursive: true });
-  const dbPath = path.join(dir, `t3-test-${Date.now()}-${Math.random().toString(36).slice(2)}.db`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't3-test-'));
+  const dbPath = path.join(dir, 't3.db');
   const db = openDb(dbPath);
+  cleanups.push(() => { try { db.close(); } catch {} fs.rmSync(dir, { recursive: true, force: true }); });
   return { store: new Store(db), dbPath };
 }
 

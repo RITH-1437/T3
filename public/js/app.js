@@ -845,7 +845,7 @@ function openSse() {
       if (!state.wsConnected) {
         collabCtrl.handleLiveEvent(evt);
       }
-      if (['task:update', 'task:deleted', 'message', 'agent:update', 'audit', 'session:update'].includes(evt.event)) {
+      if (['task:update', 'task:deleted', 'message', 'agent:update', 'audit', 'session:update', 'session:deleted'].includes(evt.event)) {
         scheduleBackgroundRefresh();
       }
     } catch {}

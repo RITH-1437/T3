@@ -206,7 +206,11 @@
               <div id="collabTeamRoster" class="channel-list"></div>
             </div>
             <div class="rail-section rail-history">
-              <div class="rail-head"><span>SESSIONS</span></div>
+              <div class="rail-head rail-head-row">
+                <span>SESSIONS <span class="rail-count" id="collabSessionCount"></span></span>
+                <button type="button" class="rail-link" id="collabClearSessionsBtn" title="Delete every finished session" disabled>Clear finished</button>
+              </div>
+              <input type="search" id="collabSessionSearch" class="input history-search" placeholder="Search sessions..." aria-label="Search sessions" autocomplete="off" />
               <div id="collabHistoryList" class="history-list"></div>
             </div>
           </aside>

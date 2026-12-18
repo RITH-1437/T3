@@ -109,6 +109,11 @@ export class ContextArchiveStore {
     });
   }
 
+  /** Remove every archived context of a session. Returns how many were deleted. */
+  deleteForSession(sessionId) {
+    return Number(this.db.prepare('DELETE FROM context_archives WHERE session_id = ?').run(sessionId).changes || 0);
+  }
+
   search(query, limit = 20) {
     const q = `%${String(query || '').trim()}%`;
     const rows = this.db.prepare(`

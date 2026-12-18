@@ -443,7 +443,7 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
 
       // Collaboration Sessions (Live Multi-Agent Chat)
       if (method === 'GET' && pathname === '/api/sessions') {
-        return json(res, 200, store.listSessions(100));
+        return json(res, 200, store.listSessions(300));
       }
       if (method === 'POST' && pathname === '/api/sessions') {
         const body = await readBody(req);
@@ -515,7 +515,23 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         const list = await orchestrator.listSessionArchives(sessionId);
         return json(res, 200, list);
       }
+      if (method === 'DELETE' && pathname === '/api/sessions') {
+        // Bulk delete only finished sessions; running ones are always kept.
+        if (url.searchParams.get('scope') !== 'finished') throw new HttpError(400, 'Use ?scope=finished to delete finished sessions');
+        return json(res, 200, orchestrator.deleteFinishedSessions());
+      }
       const sessMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/);
+      if (sessMatch && (method === 'DELETE' || method === 'PATCH')) {
+        const sessionId = decodeURIComponent(sessMatch[1]);
+        try {
+          if (method === 'DELETE') return json(res, 200, orchestrator.deleteSession(sessionId));
+          const body = await readBody(req);
+          return json(res, 200, orchestrator.renameSession(sessionId, body.title));
+        } catch (err) {
+          if (err.status) throw new HttpError(err.status, err.message);
+          throw err;
+        }
+      }
       if (sessMatch && method === 'GET') {
         const sessionId = decodeURIComponent(sessMatch[1]);
         const session = store.getSession(sessionId);

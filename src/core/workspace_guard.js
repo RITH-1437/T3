@@ -253,12 +253,14 @@ export class WorkspaceGuard {
    * For write-capable parallel steps inside a git repo with a valid HEAD, creates a detached git worktree
    * in os.tmpdir() so concurrent agents never clobber each other or pollute git status.
    */
-  prepareIsolation({ workspace, sessionId, agentId, stepId, isolate = false, track = true }) {
+  prepareIsolation({ workspace, sessionId, agentId, stepId, isolate = false, track = true, deferSnapshot = false }) {
     const resolved = path.resolve(workspace || process.cwd());
+    // deferSnapshot: the caller snapshots later (after taking the write lock), so skip the costly walk here.
+    const takeSnapshot = () => (track ? (deferSnapshot ? new Map() : snapshotDirectory(resolved)) : null);
     if (!isolate || !isGitRepo(resolved) || !gitHeadExists(resolved)) {
       // Read-only steps skip change tracking: snapshotting is costly, and their "changes" would
       // really be concurrent writers' edits.
-      return { cwd: resolved, isolated: false, worktreePath: null, snapshot: track ? snapshotDirectory(resolved) : null };
+      return { cwd: resolved, isolated: false, worktreePath: null, snapshot: takeSnapshot() };
     }
     const baseTmp = path.join(os.tmpdir(), 't3-worktrees', sessionId.replace(/[^a-zA-Z0-9_-]/g, '_'));
     fs.mkdirSync(baseTmp, { recursive: true });
@@ -273,7 +275,7 @@ export class WorkspaceGuard {
     const repoRoot = top.status === 0 ? path.resolve(String(top.stdout).trim()) : resolved;
     const r = baseCommit ? runGit(resolved, ['worktree', 'add', '--detach', worktreePath, baseCommit]) : { status: 1, stderr: 'Could not resolve HEAD' };
     if (r.status !== 0) {
-      return { cwd: resolved, isolated: false, worktreePath: null, snapshot: track ? snapshotDirectory(resolved) : null, note: r.stderr || 'Worktree fallback to shared workspace' };
+      return { cwd: resolved, isolated: false, worktreePath: null, snapshot: takeSnapshot(), note: r.stderr || 'Worktree fallback to shared workspace' };
     }
     this.worktrees.set(worktreePath, { repoDir: resolved, worktreePath, sessionId, agentId });
     // Changes are computed with git against baseCommit at finalize time, so no directory snapshot is needed.

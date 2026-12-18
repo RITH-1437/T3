@@ -40,6 +40,14 @@ const fmtClock = (iso) => {
   } catch { return ''; }
 };
 
+/** 850 -> "0.9s", 12400 -> "12s", 95000 -> "1m 35s". */
+function fmtDuration(ms) {
+  const sec = Math.max(0, Number(ms) || 0) / 1000;
+  if (sec < 10) return `${sec.toFixed(1)}s`;
+  if (sec < 60) return `${Math.round(sec)}s`;
+  return `${Math.floor(sec / 60)}m ${Math.round(sec % 60)}s`;
+}
+
 async function copyText(text) {
   const s = String(text ?? '');
   if (navigator.clipboard?.writeText) {
@@ -559,10 +567,15 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     }
 
     const allMsgs = collab.activeSession.messages || [];
+    // Older sessions stored each agent reply twice (#team plus an agent-channel copy): show it once.
+    const seenRuns = new Set();
     let filtered = allMsgs.filter(m => {
       if (collab.channel === 'team') return (m.channel || 'team') === 'team';
       const aid = collab.channel.slice('agent:'.length);
-      return m.channel === collab.channel || m.from_agent_id === aid || m.to_agent_id === aid;
+      if (!(m.channel === collab.channel || m.from_agent_id === aid || m.to_agent_id === aid)) return false;
+      const runKey = m.metadata?.runId ? `${m.metadata.runId}|${m.kind}|${m.content}` : null;
+      if (runKey) { if (seenRuns.has(runKey)) return false; seenRuns.add(runKey); }
+      return true;
     });
 
     if (collab.filterKind === 'plans') {
@@ -617,6 +630,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
             ${to ? `<span class="chat-msg-arrow">→</span><span class="chat-msg-to">${esc(agentLabel(to))}</span>` : ''}
             <span class="chat-kind-tag kind-tag-${esc(kind)}">${esc(kindLabel)}</span>
             <span class="chat-msg-time">${esc(fmtClock(m.created_at))}</span>
+            ${Number.isFinite(meta.durationMs) ? `<span class="chat-msg-dur ${meta.durationMs >= 30000 ? 'slow' : ''}" title="Time the agent took to reply">${esc(fmtDuration(meta.durationMs))}</span>` : ''}
             <button type="button" class="msg-copy-btn" data-collab-copy-msg="${esc(m.id)}" title="Copy message">Copy</button>
           </div>
           <div class="chat-msg-content">${formatRichText(m.content)}</div>

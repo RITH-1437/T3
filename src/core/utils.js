@@ -80,6 +80,12 @@ export function withinWorkspace(targetPath, workspaceRoot) {
 
 export function ensureDir(p) { fs.mkdirSync(p, { recursive: true }); }
 
+/** One-line label: whitespace collapsed, cut with an ellipsis (no truncation banner). */
+export function oneLine(text, n = 60) {
+  const s = String(text ?? '').replace(/\s+/g, ' ').trim();
+  return s.length > n ? s.slice(0, n - 1).trimEnd() + '\u2026' : s;
+}
+
 export function short(text, n = 4000) {
   const s = String(text ?? '');
   return s.length > n ? s.slice(0, n) + `\n...[truncated ${s.length - n} chars]` : s;
