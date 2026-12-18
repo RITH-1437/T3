@@ -319,8 +319,17 @@ async function loadTasks() {
   sel.value = current;
 }
 
+// Tasks in these states may still be executing: they must be cancelled before they can be deleted.
+const ACTIVE_TASK_STATUSES = ['pending', 'planning', 'running'];
+
 function renderTasks() {
   const el = $('tasksList');
+  const finished = state.tasks.filter(t => !ACTIVE_TASK_STATUSES.includes(t.status)).length;
+  const bulk = $('deleteFinishedTasksBtn');
+  if (bulk) {
+    bulk.disabled = finished === 0;
+    bulk.textContent = finished ? `Delete finished (${finished})` : 'Delete finished';
+  }
   if (!state.tasks.length) { el.innerHTML = '<div class="empty">No tasks yet.</div>'; return; }
   el.innerHTML = state.tasks.map(t => taskCard(t)).join('');
 }
@@ -333,6 +342,7 @@ function taskCard(t) {
   const canApprove = t.status === 'awaiting_approval';
   const canCancel = ['pending','planning','running','awaiting_approval'].includes(t.status);
   const canRetry = ['completed','failed','cancelled'].includes(t.status);
+  const canDelete = !ACTIVE_TASK_STATUSES.includes(t.status);
   return `
     <div class="task-card">
       <div class="task-top">
@@ -355,6 +365,7 @@ function taskCard(t) {
         ${canApprove ? `<button class="btn btn-primary btn-sm" data-action="task-approve" data-id="${esc(t.id)}">Approve & Run</button>` : ''}
         ${canCancel ? `<button class="btn btn-ghost btn-sm btn-danger" data-action="task-cancel" data-id="${esc(t.id)}">Cancel</button>` : ''}
         ${canRetry ? `<button class="btn btn-ghost btn-sm" data-action="task-retry" data-id="${esc(t.id)}">Retry</button>` : ''}
+        ${canDelete ? `<button class="btn btn-ghost btn-sm btn-danger task-delete" data-action="task-delete" data-id="${esc(t.id)}" title="Delete this task and its run history">Delete</button>` : ''}
       </div>
     </div>`;
 }
@@ -699,7 +710,7 @@ function openSse() {
       if (!state.wsConnected) {
         collabCtrl.handleLiveEvent(evt);
       }
-      if (['task:update', 'message', 'agent:update', 'audit', 'session:update'].includes(evt.event)) {
+      if (['task:update', 'task:deleted', 'message', 'agent:update', 'audit', 'session:update'].includes(evt.event)) {
         scheduleBackgroundRefresh();
       }
     } catch {}
@@ -881,6 +892,24 @@ function bindUI() {
 
   // Comms
   $('refreshCommsBtn').addEventListener('click', () => loadMessages().catch(showErr));
+  $('deleteFinishedTasksBtn')?.addEventListener('click', async () => {
+    const finished = state.tasks.filter(t => !ACTIVE_TASK_STATUSES.includes(t.status));
+    if (!finished.length) return;
+    const ok = await confirmDialog({
+      title: 'Delete Finished Tasks',
+      message: `Delete ${finished.length} finished task(s) with their runs, logs and bus messages? Running tasks are kept.`,
+      detail: finished.slice(0, 3).map(t => short(t.objective, 70)).join(' · ') + (finished.length > 3 ? ` · +${finished.length - 3} more` : ''),
+      confirmLabel: `Delete ${finished.length}`,
+      tone: 'danger',
+    });
+    if (!ok) return;
+    try {
+      const res = await api('/api/tasks?scope=finished', { method: 'DELETE' });
+      if (res.ids?.includes(state.latestTaskId)) state.latestTaskId = null;
+      toast(`Deleted ${res.deleted} task(s)${res.kept ? `, kept ${res.kept} active` : ''}.`, 'info');
+      await refreshAll();
+    } catch (err) { showErr(err); }
+  });
   $('commsTaskFilter').addEventListener('change', () => loadMessages().catch(showErr));
 
   // Settings
@@ -967,6 +996,20 @@ function bindUI() {
       } else if (action === 'task-retry') {
         const t = await api(`/api/tasks/${encodeURIComponent(id)}/retry`, { method:'POST', body: '{}' });
         state.latestTaskId = t.id;
+        await refreshAll();
+      } else if (action === 'task-delete') {
+        const t = state.tasks.find(x => x.id === id);
+        const ok = await confirmDialog({
+          title: 'Delete Task',
+          message: 'Delete this task with its runs, logs and bus messages? Any linked chat session is kept.',
+          detail: t ? `${short(t.objective, 120)} (${t.status})` : id,
+          confirmLabel: 'Delete Task',
+          tone: 'danger',
+        });
+        if (!ok) return;
+        await api(`/api/tasks/${encodeURIComponent(id)}`, { method: 'DELETE' });
+        if (state.latestTaskId === id) state.latestTaskId = null;
+        toast('Task deleted.', 'info');
         await refreshAll();
       } else if (action === 'task-cancel') {
         const ok = await confirmDialog({
