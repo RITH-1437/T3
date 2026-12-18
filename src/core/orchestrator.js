@@ -1,3 +1,4 @@
+import path from 'node:path';
 import { uid, now } from '../db/db.js';
 import { emit } from './events.js';
 import { sanitizeForMemory, shouldRequireApproval, evaluateObjectiveSafety } from './policy.js';
@@ -289,22 +290,35 @@ export class Orchestrator {
         archiveUrl: imported.archiveUrl || null,
       });
 
-      // Persist distilled Continuity Brief into Shared Second Brain so all agents recall it
+      // Persist at most 1 distilled Continuity Brief per session (skip casual greetings, upsert on repeat rollovers)
       let memoryId = null;
-      try {
-        const mem = this.store.createMemory({
-          title: `Continuity Rollover (${imported.id || sessionId.slice(0, 12)}): ${short(session.objective, 64)}`,
-          category: 'important_conversations',
-          content: finalSummary,
-          tags: ['context-rollover', 'continuity', sessionId],
-          project: session.workspace || null,
-          source_type: 'system',
-          source_id: 't3',
-          confidence: 0.95,
-        });
-        memoryId = mem?.id || null;
-        if (memoryId) emit('memory:created', { memory: mem });
-      } catch {}
+      if (!isCasualGreeting(session.objective)) {
+        try {
+          const projectName = this._projectNameFor(session.workspace);
+          const existing = this.store.listMemories({ category: 'important_conversations', limit: 300 })
+            .find(m => Array.isArray(m.tags) && m.tags.includes(sessionId) && m.tags.includes('context-rollover'));
+          const title = `Session: ${short(session.objective, 72)}`;
+          const mem = existing
+            ? this.store.updateMemory(existing.id, {
+                title,
+                content: finalSummary,
+                project: projectName,
+                tags: ['context-rollover', 'session', sessionId, ...(projectName ? [projectName] : [])],
+              })
+            : this.store.createMemory({
+                title,
+                category: 'important_conversations',
+                content: finalSummary,
+                tags: ['context-rollover', 'session', sessionId, ...(projectName ? [projectName] : [])],
+                project: projectName,
+                source_type: 'system',
+                source_id: 't3',
+                confidence: 0.95,
+              });
+          memoryId = mem?.id || null;
+          if (memoryId) emit('memory:created', { memory: mem });
+        } catch {}
+      }
 
       // Clear bloated messages from live session and insert a single clean 1-line rollover notice
       const clearedCount = this.store.clearCollabMessages(sessionId);
@@ -2096,20 +2110,9 @@ export class Orchestrator {
         await this._handleDirectives({ task, sessionId, agent, directives, outputs, allowFollowUps: !!opts.allowFollowUps, signal: opts.signal });
       }
 
-      // Persist meaningful agent discovery to Shared Second Brain
-      if (result.ok && step.phase !== 'chat' && outText.trim().length > 40) {
-        const mem = this._safeCreateMemory({
-          category: 'agent_discoveries',
-          title: `${agent.name}: ${short(task.objective, 80)}`,
-          content: sanitizeForMemory(short(outText, 4000)),
-          tags: [agent.id, agent.type, step.phase || 'task-output'],
-          project: null,
-          source_type: 'agent',
-          source_id: agent.id,
-          confidence: 0.75,
-        });
-        if (mem) emit('memory:created', { memory: mem, sessionId, agentId: agent.id });
-      }
+      // Individual step/message outputs are NOT saved as separate Shared Brain neurons;
+      // Shared Brain stores 1 distilled summary per completed session/project (in _storeTaskMemory)
+      // plus explicit user /remember entries and [MEMORY] directives.
 
       return {
         ok: result.ok,
@@ -2174,16 +2177,6 @@ export class Orchestrator {
           metadata: { category: f.category },
         });
       }
-      const mem = this._safeCreateMemory({
-        category: 'agent_discoveries',
-        title: `${agent.name} finding: ${short(f.content, 72)}`,
-        content: sanitizeForMemory(f.content),
-        tags: [agent.id, 'finding', f.category],
-        source_type: 'agent',
-        source_id: agent.id,
-        confidence: 0.85,
-      });
-      if (mem) emit('memory:created', { memory: mem, sessionId, agentId: agent.id });
     }
 
     for (const d of directives.decisions.slice(0, 5)) {
@@ -2198,29 +2191,24 @@ export class Orchestrator {
           content: d.content,
         });
       }
-      const mem = this._safeCreateMemory({
-        category: 'decisions',
-        title: `Decision (${agent.name}): ${short(d.content, 72)}`,
-        content: sanitizeForMemory(d.content),
-        tags: [agent.id, 'decision'],
-        source_type: 'agent',
-        source_id: agent.id,
-        confidence: 0.9,
-      });
-      if (mem) emit('memory:created', { memory: mem, sessionId, agentId: agent.id });
     }
 
-    for (const m of directives.memories.slice(0, 5)) {
-      const mem = this._safeCreateMemory({
-        category: m.category || 'codebase_understanding',
-        title: sanitizeForMemory(m.title),
-        content: sanitizeForMemory(m.content),
-        tags: [agent.id, 'shared-brain'],
-        source_type: 'agent',
-        source_id: agent.id,
-        confidence: 0.85,
-      });
-      if (mem) emit('memory:created', { memory: mem, sessionId, agentId: agent.id });
+    // Only explicit [MEMORY] directives on real (non-greeting) tasks are persisted, scoped to project/session
+    if (!isCasualGreeting(task?.objective)) {
+      const projectName = this._projectNameFor(task?.workspace);
+      for (const m of directives.memories.slice(0, 3)) {
+        const mem = this._safeCreateMemory({
+          category: m.category || 'projects',
+          title: sanitizeForMemory(m.title),
+          content: sanitizeForMemory(m.content),
+          tags: [agent.id, 'project-memory', ...(sessionId ? [sessionId] : []), ...(projectName ? [projectName] : [])],
+          project: projectName,
+          source_type: 'agent',
+          source_id: agent.id,
+          confidence: 0.85,
+        });
+        if (mem) emit('memory:created', { memory: mem, sessionId, agentId: agent.id });
+      }
     }
 
     if (!allowFollowUps || !sessionId || signal?.aborted) return;
@@ -2389,6 +2377,13 @@ export class Orchestrator {
     return [...outputs.values()].map(o => o?.output || o?.error || '').filter(Boolean).join('\n\n');
   }
 
+  _projectNameFor(workspace) {
+    const raw = String(workspace || '').trim();
+    if (!raw) return null;
+    const base = path.basename(raw.replace(/[\\/]+$/, ''));
+    return base || null;
+  }
+
   _safeCreateMemory(data) {
     try { return this.store.createMemory(data); }
     catch (e) {
@@ -2398,17 +2393,33 @@ export class Orchestrator {
   }
 
   async _storeTaskMemory(task, final, steps) {
+    const obj = String(task?.objective || '').trim();
+    // Never clutter Shared Brain with casual greetings or empty 1-word chat messages
+    if (!obj || obj.length < 6 || isCasualGreeting(obj)) return;
+
+    const sessionId = task.session_id || task.id;
+    const projectName = this._projectNameFor(task.workspace);
     const summary = sanitizeForMemory(short(final, 2000));
-    const mem = this._safeCreateMemory({
-      category: 'execution_summaries',
-      title: `Task: ${short(task.objective, 100)}`,
-      content: `Objective: ${task.objective}\nStatus: completed\nSteps: ${steps.length}\n\nResult summary:\n${summary}`,
-      tags: ['task', 'summary', 't3'],
-      project: null,
-      source_type: 't3',
-      source_id: task.id,
-      confidence: 0.85,
-    });
+    const title = `${projectName ? `[${projectName}] ` : ''}${short(obj, 90)}`;
+    const content = `Objective: ${obj}${projectName ? `\nProject: ${projectName}` : ''}\nStatus: completed\nSteps: ${steps.length}\n\nSummary:\n${summary}`;
+    const tags = ['session', 'summary', sessionId, ...(projectName ? [projectName] : [])];
+
+    // Upsert 1 clean memory per session so repeated runs in the same session update rather than multiply
+    const existing = this.store.listMemories({ category: 'projects', limit: 300 })
+      .find(m => Array.isArray(m.tags) && m.tags.includes(sessionId) && m.tags.includes('session'));
+
+    const mem = existing
+      ? this.store.updateMemory(existing.id, { title, content, tags, project: projectName })
+      : this._safeCreateMemory({
+          category: 'projects',
+          title,
+          content,
+          tags,
+          project: projectName,
+          source_type: 't3',
+          source_id: sessionId,
+          confidence: 0.88,
+        });
     if (mem) emit('memory:created', { memory: mem, sessionId: task.session_id, agentId: 't3' });
   }
 }

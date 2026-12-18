@@ -637,6 +637,29 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
       if (method === 'GET' && pathname === '/api/memories/export/all') {
         return json(res, 200, { exported_at: new Date().toISOString(), memories: store.listMemories({ limit: 5000 }) });
       }
+      if (method === 'POST' && pathname === '/api/memories/prune') {
+        const all = store.listMemories({ limit: 5000 });
+        const greetingRe = /^(?:(?:antigravity|claude code|codex|opencode|clixad|ceo t3|task|session|continuity rollover[^:]*)\s*[:\-–]\s*)*(?:\d+\s*:\s*)?(hi|hello|hey|yo|sup|hola|howdy|how are you|what'?s up|thanks|thank you|thx|ok|okay|cool|nice)(\s+(all|team|everyone|there|t3|ceo|agents|guys))?[!.,?]*$/i;
+        let removed = 0;
+        const seenRolloverBySession = new Set();
+        for (const m of all) {
+          const title = String(m.title || '').trim();
+          const isGreetingNoise = greetingRe.test(title);
+          const isPerStepOutput = m.category === 'agent_discoveries' && /^(Antigravity|Claude Code|Codex|OpenCode|Clixad)\b.*:/i.test(title) && (m.tags || []).some(t => ['audit', 'implement', 'review', 'task-output', 'finding'].includes(t));
+          let isDupRollover = false;
+          if (/^Continuity Rollover\b/i.test(title)) {
+            const sessTag = (m.tags || []).find(t => String(t).startsWith('sess_')) || title;
+            if (seenRolloverBySession.has(sessTag)) isDupRollover = true;
+            else seenRolloverBySession.add(sessTag);
+          }
+          if (isGreetingNoise || isPerStepOutput || isDupRollover) {
+            store.deleteMemory(m.id);
+            removed++;
+          }
+        }
+        orchestrator.audit('user', 'memory.pruned', 'memory', null, { removed });
+        return json(res, 200, { ok: true, removed, remaining: all.length - removed });
+      }
       if (method === 'POST' && pathname === '/api/memories/import') {
         const body = await readBody(req);
         const items = Array.isArray(body.memories) ? body.memories : [];

@@ -1033,6 +1033,20 @@ function bindUI() {
       brainGraph?.setGroupBy(btn.dataset.brainGroup);
     });
   });
+  $('pruneMemoryBtn')?.addEventListener('click', async () => {
+    const ok = await confirmDialog({
+      title: 'Clean Shared Brain Noise',
+      message: 'Remove casual greeting entries ("hi", "Hello"), per-message step dumps, and duplicate continuity rollovers? Session/project summaries and manual memories are kept.',
+      confirmLabel: 'Clean Noise',
+      tone: 'warn',
+    });
+    if (!ok) return;
+    try {
+      const r = await api('/api/memories/prune', { method: 'POST', body: '{}' });
+      toast(r.removed ? `Cleaned ${r.removed} noisy memory item(s). ${r.remaining} remaining.` : 'Shared Brain is already clean.', 'ok');
+      await loadMemories();
+    } catch (err) { showErr(err); }
+  });
   $('exportMemoryBtn').addEventListener('click', async () => {
     const data = await api('/api/memories/export/all');
     const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });

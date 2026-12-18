@@ -116,7 +116,7 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
   let dpr = Math.min(window.devicePixelRatio || 1, 2);
 
   let memories = [];
-  let groupBy = 'category'; // 'category' | 'agent'
+  let groupBy = 'project'; // 'project' | 'category' | 'agent'
   let active = false;
   let rafId = null;
   let lastTick = 0;
@@ -161,9 +161,13 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
       return;
     }
 
+    const PROJECT_PALETTE = ['#a3e635', '#10a37f', '#0ea5e9', '#a855f7', '#d97757', '#f59e0b', '#14b8a6', '#ec4899'];
     const groups = new Map();
     for (const m of memories) {
-      const key = groupBy === 'agent' ? sourceKey(m) : (m.category || 'global');
+      let key;
+      if (groupBy === 'agent') key = sourceKey(m);
+      else if (groupBy === 'project') key = String(m.project || '').trim() || categoryLabel(m.category || 'general');
+      else key = m.category || 'global';
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key).push(m);
     }
@@ -198,8 +202,10 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
 
       const color = groupBy === 'agent'
         ? (SOURCE_COLORS[key] || '#71717a')
-        : (CATEGORY_COLORS[key] || '#71717a');
-      const label = groupBy === 'agent' ? sourceLabel(key) : categoryLabel(key);
+        : groupBy === 'project'
+          ? PROJECT_PALETTE[gi % PROJECT_PALETTE.length]
+          : (CATEGORY_COLORS[key] || '#71717a');
+      const label = groupBy === 'agent' ? sourceLabel(key) : groupBy === 'project' ? key : categoryLabel(key);
       const somaR = Math.max(11, Math.min(16, 10 + Math.sqrt(list.length) * 1.5));
 
       const clusterNode = {
@@ -778,7 +784,7 @@ export function createBrainGraph({ canvas, onSelectMemory, onStats }) {
       if (active) draw();
     },
     setGroupBy(mode) {
-      groupBy = mode === 'agent' ? 'agent' : 'category';
+      groupBy = ['project', 'category', 'agent'].includes(mode) ? mode : 'project';
       focusedClusterKey = null;
       computeLayout();
       if (active) draw();
