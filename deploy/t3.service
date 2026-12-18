@@ -9,6 +9,9 @@ Type=simple
 User=t3
 Group=t3
 WorkingDirectory=/opt/t3
+# agy and Claude Code install into ~/.local/bin, which is not on systemd's
+# default PATH. Keep the service user's bin dirs ahead of the system ones.
+Environment=PATH=/home/t3/.local/bin:/home/t3/.npm-global/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 # The app also loads /opt/t3/.env itself; EnvironmentFile makes the values
 # visible to systemd tooling and keeps `systemctl show` honest.
 EnvironmentFile=/opt/t3/.env

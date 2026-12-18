@@ -46,7 +46,9 @@ Install the CLIs you actually use. Known npm packages:
 sudo npm install -g @openai/codex @anthropic-ai/claude-code opencode-ai
 ```
 
-Install Antigravity (`agy`) and Clixad with their official installers.
+Install Antigravity (`agy`) and Clixad with their official installers. `agy`
+installs as a single binary at `~/.local/bin/agy`; the bundled systemd unit
+already puts `~/.local/bin` on the service `PATH`, so install it as `t3`.
 
 Authenticate **as the `t3` user**, because CLI credentials are per-user:
 
