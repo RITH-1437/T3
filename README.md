@@ -15,6 +15,7 @@ T3 is a local-first AI agent command center that unifies **Codex CLI**, **Claude
 - 💬 **Communication bus** — structured agent/CEO messages with task context and audit trail.
 - 🎯 **Task orchestration** — T3 CEO plans, assigns, runs sequential/parallel/review steps, consolidates results.
 - 🖥️ **Web command center UI** — dashboard, mission composer, agent fleet, clone manager, shared brain, comms, tasks, settings.
+- 🐞 **Debug Console** — in Settings: set the log level, watch redacted T3 events/API calls/errors live, filter and clear the in-memory buffer.
 - 🤖 **Floating live chat** — click the bot button (bottom-right) to open the multi-agent chat workspace from any page; it shows an unread badge and pulses while agents are working. `Esc` closes it, ⤢ expands it.
 - 🛡️ **Safety** — no secrets in source, dangerous-command approval gate, workspace restriction, audit log, clone isolation, timeouts/limits.
 
@@ -72,6 +73,7 @@ Copy `.env.example` to `.env` (optional). All settings can also be edited in the
 | `T3_MAX_CLONES_PER_AGENT` | 👥 Clone limit per agent | `5` |
 | `T3_MAX_PARALLEL_TASKS` | ⚡ Concurrency limit (1–16) | `3` |
 | `T3_TASK_TIMEOUT_MS` | ⏱️ Per-run timeout | `300000` |
+| `T3_LOG_LEVEL` | 🐞 Debug Console minimum level (`debug\|info\|warn\|error`); editable in Settings | `info` |
 | `T3_AGENT_WRITE_ACCESS` | ✍️ Let implementation steps edit files | `true` |
 | `T3_AGENT_FULL_ACCESS` | 🔓 Every step runs any command with no permission prompts or sandbox (Claude `bypassPermissions`, Codex `danger-full-access`, Antigravity `accept-edits`) | `false` |
 | `T3_HOST` | 🌐 Bind address | `127.0.0.1` |

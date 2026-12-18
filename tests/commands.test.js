@@ -59,6 +59,19 @@ test('slash control commands: parse, help, status, agents, clone, remember, mode
     assert.equal(status.ok, true);
     assert.ok(status.message.includes('400,000 tokens'));
 
+    const usage = await orchestrator.sendChatMessage(session.id, { content: '/usage' });
+    assert.equal(usage.ok, true);
+    assert.equal(usage.command, 'usage');
+    assert.ok(usage.message.includes('T3 Usage'));
+    assert.ok(usage.message.includes('Context window'));
+
+    const usageAgent = await orchestrator.sendChatMessage(session.id, { content: '/usage @claude' });
+    assert.equal(usageAgent.ok, true);
+    assert.ok(usageAgent.message.includes('Claude Code'));
+
+    const usageBad = await orchestrator.sendChatMessage(session.id, { content: '/usage @nonexistent' });
+    assert.equal(usageBad.ok, false);
+
     const clone = await orchestrator.sendChatMessage(session.id, { content: '/clone claude' });
     assert.equal(clone.ok, true);
     assert.ok(clone.data?.clone?.id === 'claude-1');

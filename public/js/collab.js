@@ -97,6 +97,8 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     rightTab: 'graph', // 'graph' | 'terminal' | 'preview' | 'brain'
     terminalAgentFilter: 'all',
     terminalAutoScroll: true,
+    terminalHiddenLogIds: new Set(), // lines cleared from the view on the last ask
+    terminalHiddenRunIds: new Set(), // runs that belonged to the previous ask
     selectedChangeId: null,
     previewMode: 'diff', // 'diff' | 'code' | 'render'
     composerNewMode: false,
@@ -682,12 +684,30 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     }).join('');
   }
 
+  /** Clear the Terminal view for a new ask; real CLI output from the new run still streams in. */
+  function clearTerminal() {
+    const logs = collab.activeSession?.logs || [];
+    for (const l of logs) {
+      if (l.id) collab.terminalHiddenLogIds.add(l.id);
+      if (l.run_id) collab.terminalHiddenRunIds.add(l.run_id);
+    }
+    if (collab.terminalHiddenLogIds.size > 5000) {
+      collab.terminalHiddenLogIds = new Set([...collab.terminalHiddenLogIds].slice(-5000));
+      collab.terminalHiddenRunIds = new Set([...collab.terminalHiddenRunIds].slice(-5000));
+    }
+    if (collab.activeSession) collab.activeSession.logs = [];
+    if (collab.rightTab === 'terminal' && collab.open) scheduleRender(renderTerminal);
+  }
+
   function renderTerminal() {
     const out = $('collabTerminalOut');
     const filterSel = $('collabTerminalAgentFilter');
     if (!out) return;
 
-    const logs = collab.activeSession?.logs || [];
+    // Terminal shows only real CLI stdout/stderr — never T3's own [spawned ...] system lines.
+    const logs = (collab.activeSession?.logs || []).filter(l =>
+      !collab.terminalHiddenLogIds.has(l.id) && !collab.terminalHiddenRunIds.has(l.run_id) &&
+      (l.stream === 'stdout' || l.stream === 'stderr' || !l.stream));
     if (filterSel) {
       const agentsInLogs = [...new Set(logs.map(l => l.agent_id).filter(Boolean))];
       const cur = collab.terminalAgentFilter;
@@ -920,7 +940,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
           }
         }
       }
-      if (collab.activeSession && collab.activeSessionId === payload.session_id) {
+      if (collab.activeSession && collab.activeSessionId === payload.session_id && !collab.terminalHiddenRunIds.has(payload.run_id)) {
         if (!collab.activeSession.logs) collab.activeSession.logs = [];
         collab.activeSession.logs.push(payload);
         if (collab.activeSession.logs.length > 1500) collab.activeSession.logs.shift();
@@ -1214,6 +1234,9 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
           }
           return;
         }
+
+        // A new ask starts a fresh Terminal view; previous command output stays hidden.
+        clearTerminal();
 
         if (!collab.activeSession || collab.composerNewMode) {
           const isDirectChannel = collab.channel.startsWith('agent:');

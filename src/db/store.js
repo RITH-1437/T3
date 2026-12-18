@@ -212,6 +212,15 @@ export class Store {
   getRun(id) { return this.db.prepare('SELECT * FROM task_runs WHERE id=?').get(id) || null; }
   listRunsForTask(taskId) { return this.db.prepare('SELECT * FROM task_runs WHERE task_id=? ORDER BY created_at ASC').all(taskId); }
   listRunsForSession(sessionId) { return this.db.prepare('SELECT * FROM task_runs WHERE session_id=? ORDER BY created_at ASC').all(sessionId); }
+  listAllRuns({ limit = 2000, sinceIso = null, agentId = null } = {}) {
+    let sql = 'SELECT * FROM task_runs WHERE 1=1';
+    const args = [];
+    if (sinceIso) { sql += ' AND created_at >= ?'; args.push(sinceIso); }
+    if (agentId) { sql += ' AND agent_id = ?'; args.push(agentId); }
+    sql += ' ORDER BY created_at DESC LIMIT ?';
+    args.push(limit);
+    return this.db.prepare(sql).all(...args);
+  }
   updateRun(id, patch) {
     const existing = this.getRun(id); if (!existing) return null;
     const next = { ...existing, ...patch };

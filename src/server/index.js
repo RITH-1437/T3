@@ -7,6 +7,7 @@ import { withinWorkspace } from '../core/utils.js';
 import { NativeWebSocketServer } from './ws.js';
 import { createRequestGuard, SECURITY_HEADERS, AUTH_COOKIE } from './security.js';
 import { MCPManager } from '../core/mcp.js';
+import { DebugLogger, normalizeLogLevel } from '../core/logger.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC_DIR = path.resolve(__dirname, '../../public');
@@ -131,6 +132,7 @@ function serveStatic(req, res) {
 export function createServer({ store, registry, orchestrator, settings = {} }) {
   const mcp = orchestrator.mcpManager || new MCPManager(store);
   const sseClients = new Set();
+  const logger = new DebugLogger(orchestrator.getSettings().logLevel || settings.logLevel || 'info');
   let wss = null;
   const guard = createRequestGuard({
     host: settings.host,
@@ -168,10 +170,24 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
   }
   bus.on('event', broadcast);
 
+  const onBusEvent = (evt) => {
+    if (!evt || typeof evt.event !== 'string') return;
+    logger.debug(`event:${evt.event}`, DebugLogger.eventMeta(evt.payload));
+  };
+  bus.on('event', onBusEvent);
+
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const method = req.method || 'GET';
     const pathname = url.pathname;
+
+    // Debug console: log API requests without query strings (which may carry ?token=...).
+    if (pathname.startsWith('/api/')) {
+      res.once('finish', () => {
+        logger.debug('http.request', { method, path: pathname, status: res.statusCode });
+        if (res.statusCode === 401 || res.statusCode === 403) logger.warn('http.rejected', { method, path: pathname, status: res.statusCode });
+      });
+    }
 
     try {
       const isApi = pathname.startsWith('/api/');
@@ -224,8 +240,22 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
       if (method === 'PUT' && pathname === '/api/settings') {
         const patch = sanitizeSettingsPatch(await readBody(req));
         for (const [k, v] of Object.entries(patch)) store.setSetting(k, v);
+        if (patch.logLevel !== undefined) logger.setLevel(patch.logLevel);
+        logger.info('settings.updated', { keys: Object.keys(patch), logLevel: logger.getLevel() });
         orchestrator.audit('user', 'settings.updated', 'settings', null, { keys: Object.keys(patch) });
         return json(res, 200, publicSettings());
+      }
+
+      // Debug console (in-memory, redacted; cleared on restart)
+      if (method === 'GET' && pathname === '/api/logs') {
+        const level = normalizeLogLevel(url.searchParams.get('level') || 'debug', 'debug');
+        const limit = Math.max(1, Math.min(500, Number(url.searchParams.get('limit')) || 200));
+        return json(res, 200, { level: logger.getLevel(), filter: level, entries: logger.list({ level, limit }) });
+      }
+      if (method === 'DELETE' && pathname === '/api/logs') {
+        logger.clear();
+        logger.info('logs.cleared', { actor: 'user' });
+        return json(res, 200, { cleared: true, level: logger.getLevel() });
       }
 
       // Agents
@@ -388,6 +418,15 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
       // Control Commands
       if (method === 'GET' && pathname === '/api/commands') {
         return json(res, 200, orchestrator.listControlCommands());
+      }
+      if (method === 'GET' && pathname === '/api/usage') {
+        const { buildUsageReport } = await import('../core/usage.js');
+        const report = await buildUsageReport(orchestrator, {
+          sessionId: url.searchParams.get('sessionId') || null,
+          scope: url.searchParams.get('scope') || 'overview',
+          agentId: url.searchParams.get('agent') || null,
+        });
+        return json(res, 200, report.data);
       }
       if (method === 'POST' && pathname === '/api/commands') {
         const body = await readBody(req);
@@ -644,7 +683,10 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
     } catch (err) {
       let status = err.status || 400;
       if (!err.status && /not found/i.test(String(err.message))) status = 404;
-      if (!err.status) console.error('[T3] API error:', err.message || err);
+      if (!err.status) {
+        console.error('[T3] API error:', err.message || err);
+        logger.error('api.error', { method, path: pathname, error: err.message || err });
+      }
       if (res.headersSent) { try { res.end(); } catch {} return; }
       return json(res, status, { error: err.message || String(err) });
     }
@@ -685,8 +727,11 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
 
   server.on('close', () => {
     bus.off('event', broadcast);
+    bus.off('event', onBusEvent);
     closeStreams();
   });
+
+  server.logger = logger;
 
   /**
    * Graceful shutdown: stop agent processes and end long-lived SSE/WS streams

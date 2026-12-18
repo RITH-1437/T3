@@ -1,8 +1,10 @@
 import { short } from './utils.js';
+import { buildUsageReport } from './usage.js';
 
 export const CONTROL_COMMANDS = [
   { name: 'help', usage: '/help', description: 'List all available control commands' },
   { name: 'status', usage: '/status', description: 'Show session progress, agents, and context token usage' },
+  { name: 'usage', usage: '/usage [session|today|all|cli|@agent]', description: 'Show token, context window, agent run, and local CLI usage stats' },
   { name: 'agents', usage: '/agents', description: 'List agents, clones, status, auth, and model' },
   { name: 'inspect', usage: '/inspect [@agent | session | fleet]', description: 'Inspect the active session, an agent in depth, or the whole fleet' },
   { name: 'pause', usage: '/pause', description: 'Pause the active session' },
@@ -245,6 +247,28 @@ export async function executeControlCommand(orchestrator, rawText, { sessionId =
     lines.push(`- Active agents: ${busy.length ? busy.join(', ') : 'none (all idle)'}`);
     lines.push(`- Archive Port: \`${orchestrator.archiveBaseUrl || 'local fallback'}\``);
     return reply(true, lines.join('\n'), { sessionId });
+  }
+
+  if (name === 'usage') {
+    const token = argsText.split(/\s+/)[0] || '';
+    const lowered = token.toLowerCase();
+    let scope = 'overview';
+    let targetId = null;
+
+    if (!token) {
+      scope = 'overview';
+    } else if (['session', 'today', '24h', 'all', 'total', 'cli'].includes(lowered)) {
+      scope = lowered === '24h' ? 'today' : lowered === 'total' ? 'all' : lowered;
+    } else {
+      targetId = resolveAgentId(token, agents);
+      if (!targetId) {
+        return reply(false, `Unknown \`/usage\` target \`${token}\`. Use \`session\`, \`today\`, \`all\`, \`cli\`, or \`@agent\`.`);
+      }
+      scope = 'agent';
+    }
+
+    const report = await buildUsageReport(orchestrator, { sessionId, scope, agentId: targetId });
+    return reply(true, report.message, report.data);
   }
 
   if (name === 'pause') {

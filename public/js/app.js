@@ -782,9 +782,9 @@ const brainGraph = $('brainGraphCanvas') ? createBrainGraph({
     fillMemoryForm(mem);
     toast(`Loaded "${short(mem.title, 48)}" into editor.`, 'info', 2500);
   },
-  onStats: ({ nodes, groups }) => {
+  onStats: ({ nodes, groups, edges = 0 }) => {
     const el = $('brainGraphStats');
-    if (el) el.textContent = `${nodes} memories · ${groups} group(s)`;
+    if (el) el.textContent = `${nodes} neurons · ${groups} cluster(s) · ${edges} synapses`;
   },
 }) : null;
 

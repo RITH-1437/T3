@@ -69,6 +69,16 @@ export class AgentRegistry {
         config: { ...(existing.config || {}), detectedPath: detection.path, version: detection.version, helpPreview: detection.helpPreview },
       });
     }
+    // Clones share the parent's CLI credentials; keep their badges aligned after a refresh.
+    for (const parent of this.store.listAgents().filter(a => a.type === 'original')) {
+      for (const clone of this.store.listAgents().filter(a => a.parent_id === parent.id)) {
+        if (clone.auth_status === parent.auth_status) continue;
+        this.store.updateAgentStatus(clone.id, clone.status, {
+          auth_status: parent.auth_status,
+          last_seen_at: new Date().toISOString(),
+        });
+      }
+    }
     return this.list();
   }
 
@@ -104,14 +114,7 @@ export class AgentRegistry {
       onComplete: () => {
         try {
           const det = adapter.detect({ force: true });
-          const cur = this.store.getAgent(agent.id);
-          if (cur) {
-            this.store.updateAgentStatus(agent.id, det.installed ? (cur.status === 'busy' ? 'busy' : 'idle') : 'offline', {
-              auth_status: det.installed ? (det.authStatus || 'unauthorized') : 'missing',
-              last_seen_at: new Date().toISOString(),
-            });
-            onUpdate?.(this.get(agent.id));
-          }
+          for (const a of this._syncAuthStatus(agent.id, det)) onUpdate?.(a);
         } catch {}
       },
     });
@@ -125,12 +128,9 @@ export class AgentRegistry {
     if (!adapter) throw new Error(`No adapter for agent: ${agentId}`);
     const res = await adapter.submitOAuthCode(code);
     const det = adapter.detect({ force: true });
-    this.store.updateAgentStatus(agent.id, det.installed ? (agent.status === 'busy' ? 'busy' : 'idle') : 'offline', {
-      auth_status: det.installed ? (det.authStatus || 'unauthorized') : 'missing',
-      last_seen_at: new Date().toISOString(),
-    });
-    const updated = this.get(agent.id);
-    onUpdate?.(updated);
+    const all = this._syncAuthStatus(agent.id, det);
+    const updated = all.find(a => a.id === agent.id) || this.get(agent.id);
+    for (const a of all) onUpdate?.(a);
     return { agent: updated, result: res };
   }
 
@@ -141,11 +141,8 @@ export class AgentRegistry {
     if (!adapter) throw new Error(`No adapter for agent: ${agentId}`);
     const res = adapter.logout({ cwd });
     const det = adapter.detect({ force: true });
-    this.store.updateAgentStatus(agent.id, det.installed ? (agent.status === 'busy' ? 'busy' : 'idle') : 'offline', {
-      auth_status: det.installed ? (det.authStatus || 'unauthorized') : 'missing',
-      last_seen_at: new Date().toISOString(),
-    });
-    return { agent: this.get(agent.id), logout: res };
+    const all = this._syncAuthStatus(agent.id, det);
+    return { agent: all.find(a => a.id === agent.id) || this.get(agent.id), logout: res };
   }
 
   _attachSkills(agent) {
@@ -157,6 +154,25 @@ export class AgentRegistry {
 
   list() { return this.store.listAgents().map(a => this._attachSkills(a)); }
   get(id) { return this._attachSkills(this.store.getAgent(id)); }
+
+  /** OAuth credentials are machine-wide per provider: keep the original and every clone in sync. */
+  _syncAuthStatus(agentId, det) {
+    const baseId = this.baseAgentId(agentId);
+    const ids = [baseId, ...this.store.listAgents().filter(a => a.parent_id === baseId).map(a => a.id)];
+    const authStatus = det.installed ? (det.authStatus || 'unauthorized') : 'missing';
+    const ts = new Date().toISOString();
+    const updated = [];
+    for (const id of ids) {
+      const cur = this.store.getAgent(id);
+      if (!cur) continue;
+      this.store.updateAgentStatus(id, det.installed ? (cur.status === 'busy' ? 'busy' : 'idle') : 'offline', {
+        auth_status: authStatus,
+        last_seen_at: ts,
+      });
+      updated.push(this.get(id));
+    }
+    return updated;
+  }
 
   createClone(parentId, options = {}) {
     const parent = this.store.getAgent(parentId);
