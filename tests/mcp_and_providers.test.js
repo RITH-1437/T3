@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { openDb } from '../src/db/db.js';
 import { Store } from '../src/db/store.js';
-import { OpenCodeAdapter } from '../src/adapters/opencode.js';
+import { OpenCodeAdapter, openCodeHasStoredCredentials } from '../src/adapters/opencode.js';
 import { ClixadAdapter } from '../src/adapters/clixad.js';
 import { AgyAdapter } from '../src/adapters/agy.js';
 import { resolveTargetMention } from '../src/core/agent_communicator.js';
@@ -28,6 +28,25 @@ test('OpenCode, Clixad, and unified Antigravity/Gemini adapters build clean args
   const cd = new ClixadAdapter({ id: 'clixad', cliCommand: 'clixad' });
   assert.deepEqual(cd.buildRunArgs('audit repo').args, ['-p', 'audit repo']);
   assert.deepEqual(cd.buildRunArgs('hi', { oneShot: true }).args, ['ask', 'hi']);
+});
+
+test('OpenCode auth detection falls back to stored credentials when auth list is not a TTY', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 't3-openCode-auth-'));
+  const file = path.join(dir, 'auth.json');
+  try {
+    fs.writeFileSync(file, JSON.stringify({ 'github-copilot': { type: 'oauth' } }), 'utf8');
+    assert.equal(openCodeHasStoredCredentials([file]), true);
+
+    fs.writeFileSync(file, '{}', 'utf8');
+    assert.equal(openCodeHasStoredCredentials([file]), false);
+
+    fs.writeFileSync(file, 'not json', 'utf8');
+    assert.equal(openCodeHasStoredCredentials([file]), false);
+
+    assert.equal(openCodeHasStoredCredentials([path.join(dir, 'missing.json')]), false);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('MCPManager keeps stored HTTP headers when an edit round-trips the masked public view', () => {
