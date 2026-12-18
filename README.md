@@ -93,7 +93,7 @@ Copy `.env.example` to `.env` (optional). All settings can also be edited in the
 | Agent | Local CLI | MVP integration | Status rule |
 |---|---|---|---|
 | Codex | `codex` | `codex exec --skip-git-repo-check --sandbox read-only\|workspace-write -` (prompt on stdin) | ✅ Real detection only |
-| Claude Code | `claude` | `claude -p --output-format text [--permission-mode acceptEdits]` (prompt on stdin) | ✅ Real detection only |
+| Claude Code | `claude` | `claude -p --output-format stream-json --verbose --include-partial-messages [--permission-mode acceptEdits\|bypassPermissions]` (prompt on stdin; the reply and `▸ Tool: …` lines stream live into the chat's thinking bubble) | ✅ Real detection only |
 | Antigravity | `agy` | `agy --mode plan\|accept-edits --output-format text --disable-slash-commands --print=<prompt>` | ✅ Real detection + live ping |
 
 Write permission is only granted to implementation/delegation steps, and only while `T3_AGENT_WRITE_ACCESS` is on. Audit, review and Q&A steps run read-only. Detection results are cached for 60 s; **Re-detect** refreshes them.
