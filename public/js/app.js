@@ -870,6 +870,7 @@ function connectEvents() {
 
 function bindUI() {
   document.querySelectorAll('.nav-item').forEach(btn => btn.addEventListener('click', () => setView(btn.dataset.view)));
+  document.querySelectorAll('[data-jump]').forEach(el => el.addEventListener('click', () => setView(el.dataset.jump)));
   $('refreshBtn').addEventListener('click', () => refreshAll().catch(showErr));
   $('newObjectiveBtn').addEventListener('click', () => openChat({ newMission: true }));
   bindChatDock();

@@ -399,17 +399,40 @@ button { cursor: pointer; }
   margin-bottom: 16px;
 }
 .stat-card {
+  position: relative;
+  width: 100%;
+  text-align: left;
   background: var(--surface);
   border: 1px solid var(--border);
   border-top: 2px solid var(--border-strong);
   border-radius: var(--radius);
   padding: 16px 18px;
-  transition: border-color 0.16s ease, transform 0.16s ease;
+  transition: border-color 0.16s ease, transform 0.16s ease, background 0.16s ease;
 }
+.stat-card-link { cursor: pointer; }
 .stat-card:hover {
   border-color: var(--accent-border);
   border-top-color: var(--accent);
+  background: var(--surface-2);
   transform: translateY(-1px);
+}
+.stat-card-link:focus-visible {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+.stat-arrow {
+  position: absolute;
+  top: 14px;
+  right: 16px;
+  font-family: var(--mono);
+  font-size: 13px;
+  color: var(--muted-2);
+  transition: color 0.16s ease, transform 0.16s ease;
+}
+.stat-card-link:hover .stat-arrow {
+  color: var(--accent);
+  transform: translate(2px, -2px);
 }
 .stat-label {
   font-family: var(--mono);

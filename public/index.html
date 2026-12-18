@@ -93,26 +93,30 @@
       <!-- DASHBOARD -->
       <section class="view active" id="view-dashboard">
         <div class="stats-grid">
-          <div class="stat-card">
+          <button type="button" class="stat-card stat-card-link" data-jump="agents" title="Open Agent Fleet">
+            <span class="stat-arrow" aria-hidden="true">↗</span>
             <div class="stat-label">Original Agents</div>
             <div class="stat-value" id="statAgents">-</div>
             <div class="stat-sub" id="statAgentsSub">Claude · Antigravity · OpenCode</div>
-          </div>
-          <div class="stat-card">
+          </button>
+          <button type="button" class="stat-card stat-card-link" data-jump="clones" title="Open Shadow Clones">
+            <span class="stat-arrow" aria-hidden="true">↗</span>
             <div class="stat-label">Shadow Clones</div>
             <div class="stat-value" id="statClones">-</div>
             <div class="stat-sub">Isolated parallel workers</div>
-          </div>
-          <div class="stat-card">
+          </button>
+          <button type="button" class="stat-card stat-card-link" data-jump="tasks" title="Open Tasks">
+            <span class="stat-arrow" aria-hidden="true">↗</span>
             <div class="stat-label">Tasks</div>
             <div class="stat-value" id="statTasks">-</div>
             <div class="stat-sub" id="statTasksSub">Running: 0</div>
-          </div>
-          <div class="stat-card">
+          </button>
+          <button type="button" class="stat-card stat-card-link" data-jump="brain" title="Open Shared Brain">
+            <span class="stat-arrow" aria-hidden="true">↗</span>
             <div class="stat-label">Shared Memories</div>
             <div class="stat-value" id="statMemories">-</div>
             <div class="stat-sub">SQLite second brain</div>
-          </div>
+          </button>
         </div>
 
         <div class="panel">
