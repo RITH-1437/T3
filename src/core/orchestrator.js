@@ -906,10 +906,32 @@ export class Orchestrator {
     return updated;
   }
 
+  /** Abort every live agent run that belongs to a session (or its task). Returns how many. */
+  _abortSessionRuns(session, reason) {
+    let stopped = 0;
+    for (const [runId, meta] of [...this.activeRuns.entries()]) {
+      if (meta.sessionId === session.id || (session.task_id && meta.taskId === session.task_id)) {
+        try { meta.controller.abort(new Error(reason)); } catch {}
+        this.activeRuns.delete(runId);
+        stopped++;
+      }
+    }
+    return stopped;
+  }
+
   stopSession(sessionId, reason = 'Stopped by user') {
     const session = this.store.getSession(sessionId);
     if (!session) throw new Error('Session not found');
-    if (FINISHED_STATUSES.has(session.status)) return session; // nothing running; keep the real outcome
+    if (FINISHED_STATUSES.has(session.status)) {
+      // The plan is over, but follow-up/direct chat turns can still be running on it: stop those
+      // and keep the session's real outcome.
+      const stopped = this._abortSessionRuns(session, reason);
+      if (stopped) {
+        this.audit('user', 'session.runs_stopped', 'session', sessionId, { stopped, reason });
+        emit('session:update', this.store.getSession(sessionId));
+      }
+      return this.store.getSession(sessionId);
+    }
     const ctrl = this.sessionControllers.get(sessionId);
     if (ctrl) {
       ctrl.paused = false;
@@ -921,12 +943,7 @@ export class Orchestrator {
       }
     }
     // Abort any individual active runs tied to this session
-    for (const [runId, meta] of [...this.activeRuns.entries()]) {
-      if (meta.sessionId === sessionId || (session.task_id && meta.taskId === session.task_id)) {
-        try { meta.controller.abort(new Error(reason)); } catch {}
-        this.activeRuns.delete(runId);
-      }
-    }
+    this._abortSessionRuns(session, reason);
     this.workspaceGuard.cleanupSession(sessionId);
     this._cleanupSessionClones(sessionId, session.plan?.spawnedCloneIds);
     const ts = now();

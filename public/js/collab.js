@@ -216,7 +216,16 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     if (pauseBtn) pauseBtn.hidden = !(isRunning && !isPaused);
     if (resumeBtn) resumeBtn.hidden = !isPaused;
     if (approveBtn) approveBtn.hidden = !isAwaiting;
-    if (stopBtn) stopBtn.disabled = !(isRunning || isPaused || isAwaiting);
+    // Follow-up and direct chat turns can run on a finished session too; let Stop reach them.
+    const participantIds = new Set([...(s?.participants || []), ...((s?.runs || []).map(r => r.agent_id))]);
+    const hasLiveRun = !!s && (
+      (s.runs || []).some(r => r.status === 'running' || r.status === 'queued') ||
+      (getState().agents || []).some(a => a.status === 'busy' && participantIds.has(a.id))
+    );
+    if (stopBtn) {
+      stopBtn.disabled = !(isRunning || isPaused || isAwaiting || hasLiveRun);
+      stopBtn.title = (isRunning || isPaused || isAwaiting) ? 'Stop this session' : (hasLiveRun ? 'Stop the agent turn running in this session' : 'Nothing running');
+    }
     if (redirectBtn) redirectBtn.disabled = !s;
     if (compactBtn) compactBtn.disabled = !s || !(s.messages?.length);
 
@@ -796,11 +805,21 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     }
   }
 
+  async function resyncAfterReconnect() {
+    onGlobalRefresh?.({ event: 'resync' });
+    const composing = collab.composerNewMode; // don't throw away a new mission being drafted
+    try {
+      await loadSessions(false);
+    } catch {}
+    if (composing && !collab.composerNewMode) { collab.composerNewMode = true; renderAll(); }
+  }
+
   function connectWebSocket(onStatusChange) {
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const wsUrl = `${proto}//${location.host}/ws`;
     let retryTimer = null;
     let retryDelay = 1000;
+    let everConnected = false;
 
     function open() {
       try {
@@ -810,6 +829,9 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
           retryDelay = 1000;
           collab.wsConnected = true;
           onStatusChange?.('ws', true);
+          // Events sent while we were disconnected (e.g. a server restart) are lost: resync everything.
+          if (everConnected) resyncAfterReconnect();
+          everConnected = true;
         };
         ws.onmessage = (ev) => {
           try {

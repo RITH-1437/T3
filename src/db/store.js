@@ -1,5 +1,25 @@
 import { now, uid, j, p } from './db.js';
 
+/**
+ * Close out a plan whose task/session is no longer executing: running steps become failed,
+ * queued/pending ones cancelled. Returns the plan and how many steps changed.
+ */
+export function settlePlanSteps(plan, reason = 'Interrupted') {
+  const steps = Array.isArray(plan?.steps) ? plan.steps : [];
+  let changed = 0;
+  for (const step of steps) {
+    if (step.status === 'running') {
+      step.status = 'failed';
+      step.error = step.error || reason;
+      changed++;
+    } else if (step.status === 'pending' || step.status === 'queued' || !step.status) {
+      step.status = 'cancelled';
+      changed++;
+    }
+  }
+  return { plan, changed };
+}
+
 export class Store {
   constructor(db) { this.db = db; }
 
@@ -470,13 +490,54 @@ export class Store {
   }
 
   // Startup crash recovery
+  /**
+   * Fail work that was in flight when the server stopped, and leave every record consistent:
+   * plan steps of finished tasks/sessions no longer claim to be running or pending, and each
+   * session whose agent run was cut off gets a chat notice so the user knows to resend.
+   */
   recoverInterruptedWork() {
     const ts = now();
-    const r1 = this.db.prepare(`UPDATE tasks SET status='failed', error_text=COALESCE(error_text, 'Interrupted by server restart'), finished_at=? WHERE status IN ('running','planning')`).run(ts);
-    const r2 = this.db.prepare(`UPDATE task_runs SET status='failed', error_text=COALESCE(error_text, 'Interrupted by server restart'), finished_at=? WHERE status IN ('running','queued')`).run(ts);
-    const r3 = this.db.prepare(`UPDATE collab_sessions SET status='failed', error_text=COALESCE(error_text, 'Interrupted by server restart'), paused=0, finished_at=?, updated_at=? WHERE status IN ('running','planning','paused')`).run(ts, ts);
-    this.db.prepare(`UPDATE agents SET status='idle', current_task=NULL, progress=0, updated_at=? WHERE status='busy'`).run(ts);
-    return { tasks: r1.changes || 0, runs: r2.changes || 0, sessions: r3.changes || 0 };
+    const reason = 'Interrupted by server restart';
+    const interruptedRuns = this.db.prepare(`SELECT id, session_id, agent_id, role FROM task_runs WHERE status IN ('running','queued')`).all();
+
+    this.db.exec('BEGIN');
+    try {
+      const r1 = this.db.prepare(`UPDATE tasks SET status='failed', error_text=COALESCE(error_text, '${reason}'), finished_at=? WHERE status IN ('running','planning')`).run(ts);
+      const r2 = this.db.prepare(`UPDATE task_runs SET status='failed', error_text=COALESCE(error_text, '${reason}'), finished_at=? WHERE status IN ('running','queued')`).run(ts);
+      const r3 = this.db.prepare(`UPDATE collab_sessions SET status='failed', error_text=COALESCE(error_text, '${reason}'), paused=0, finished_at=?, updated_at=? WHERE status IN ('running','planning','paused')`).run(ts, ts);
+      this.db.prepare(`UPDATE agents SET status='idle', current_task=NULL, progress=0, updated_at=? WHERE status='busy'`).run(ts);
+
+      // Steps of anything no longer executing must not stay "running"/"pending" in the plan graph.
+      const finished = `status IN ('failed','cancelled','completed')`;
+      let steps = 0;
+      for (const table of ['tasks', 'collab_sessions']) {
+        const rows = this.db.prepare(`SELECT id, plan_json FROM ${table} WHERE ${finished}`).all();
+        const update = this.db.prepare(`UPDATE ${table} SET plan_json=? WHERE id=?`);
+        for (const row of rows) {
+          const { plan, changed } = settlePlanSteps(p(row.plan_json, {}), reason);
+          if (changed) { update.run(j(plan), row.id); steps += changed; }
+        }
+      }
+
+      for (const run of interruptedRuns) {
+        if (!run.session_id || !this.getSession(run.session_id)) continue;
+        this.createCollabMessage({
+          session_id: run.session_id,
+          channel: 'team',
+          from_agent_id: 't3',
+          to_agent_id: 'user',
+          kind: 'system',
+          content: `The server restarted while @${run.agent_id} was working${run.role ? ` on "${run.role}"` : ''}, so that run was stopped. Send your message again to retry.`,
+          metadata: { interruptedRunId: run.id, reason: 'server_restart' },
+        });
+      }
+
+      this.db.exec('COMMIT');
+      return { tasks: r1.changes || 0, runs: r2.changes || 0, sessions: r3.changes || 0, steps };
+    } catch (err) {
+      this.db.exec('ROLLBACK');
+      throw err;
+    }
   }
 
   stats() {

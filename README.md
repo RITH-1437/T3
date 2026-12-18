@@ -51,6 +51,8 @@ npm start
 
 🌐 Open http://localhost:7433
 
+> ⚠️ `npm run dev` uses `node --watch`, so **every file edit restarts the server and stops any agent that is working**. While you are giving agents real tasks (especially if another tool is editing this repo), use `npm start`. After a restart, interrupted runs are marked failed, their plan steps are closed out, and the chat shows which agent was stopped so you can resend.
+
 ### 🧪 Tests
 
 ```bash
