@@ -96,3 +96,21 @@ test('resolveInvocation keeps fixed login/logout arguments safe on cmd shims', (
   assert.deepEqual(inv.args, ['/d', '/s', '/c', 'C:\\bin\\codex.cmd', 'login']);
   assert.throws(() => resolveInvocation('codex.cmd', 'C:\\bin\\codex.cmd', ['login&calc']), /Refusing to pass an argument/);
 });
+
+test('Re-OAuth proceeds to fresh login even if best-effort logout exits non-zero (already signed out)', async () => {
+  const url = 'https://auth.openai.com/codex/device';
+  const script = `process.stdout.write('Open ${url}\\nCode: ABCD-12345\\n');setInterval(()=>{},1000);`;
+  const adapter = new FakeAdapter(CODEX, { loginArgs: ['-e', script] });
+  adapter.logout = () => ({ ok: false, exitCode: 1, output: 'Not currently logged in' });
+  try {
+    const res = await adapter.startOAuthLogin({ cwd: os.tmpdir(), reauth: true });
+    assert.equal(res.ok, true);
+    assert.equal(res.reauth, true);
+    assert.equal(res.authUrl, url);
+    assert.equal(res.deviceCode, 'ABCD-12345');
+    assert.equal(res.needsCode, false);
+  } finally {
+    try { killProcessTree(adapter._pendingLogin?.child); } catch {}
+    adapter._pendingLogin = null;
+  }
+});

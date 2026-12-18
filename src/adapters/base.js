@@ -86,9 +86,13 @@ export class BaseCLIAdapter {
     try {
       const r = spawnSync(inv.cmd, inv.args, { cwd, encoding: 'utf8', timeout: 10_000, shell: inv.shell, windowsHide: true });
       this._detectCache = null;
-      return { ok: r.status === 0, exitCode: r.status, output: short(`${r.stdout || ''}\n${r.stderr || ''}`.trim(), 300) };
+      const out = short(`${r.stdout || ''}\n${r.stderr || ''}`.trim(), 300);
+      if (r.error) {
+        return { ok: false, spawnError: true, exitCode: r.status, error: r.error.message || String(r.error), output: out };
+      }
+      return { ok: r.status === 0, exitCode: r.status, output: out };
     } catch (err) {
-      return { ok: false, error: err?.message || String(err) };
+      return { ok: false, spawnError: true, error: err?.message || String(err) };
     }
   }
 
@@ -105,20 +109,11 @@ export class BaseCLIAdapter {
       try { killProcessTree(this._pendingLogin.child); } catch {}
       this._pendingLogin = null;
     }
-    let logout = null;
-    if (reauth) {
-      logout = this.logout({ cwd });
-      if (!logout.ok) {
-        return { ok: false, started: false, reauth: true, logout, error: logout.error || `Could not sign out of ${this.cliCommand} before Re-OAuth.` };
-      }
-    }
     const loginArgs = this.getLoginArgs();
-    const inv = det.nodeEntry
-      ? { cmd: process.execPath, args: [det.nodeEntry, ...loginArgs], shell: false }
-      : resolveInvocation(this.cliCommand, det.path, loginArgs);
     const command = `${this.cliCommand} ${loginArgs.join(' ')}`;
 
     // Interactive TUI / TTY logins (e.g. opencode auth login, clixad login) cannot run over piped stdio.
+    // Never run a hidden non-TTY logout for interactive CLIs (it hangs TUI pickers like `opencode auth logout`).
     if (this.needsInteractiveTerminal() && process.platform === 'win32') {
       try {
         const win = spawn('cmd.exe', ['/c', 'start', `T3-OAuth-${this.id}`, 'cmd.exe', '/k', command], {
@@ -133,7 +128,7 @@ export class BaseCLIAdapter {
           started: true,
           interactiveTerminal: true,
           reauth: !!reauth,
-          logout,
+          logout: null,
           command,
           authUrl: null,
           deviceCode: null,
@@ -141,9 +136,23 @@ export class BaseCLIAdapter {
           output: `Opened interactive terminal window running "${command}". Complete sign-in there, then click Refresh Status.`,
         };
       } catch (err) {
-        return { ok: false, started: false, reauth: !!reauth, logout, command, error: err?.message || String(err) };
+        return { ok: false, started: false, reauth: !!reauth, logout: null, command, error: err?.message || String(err) };
       }
     }
+
+    // Best-effort sign-out before Re-OAuth: a benign non-zero exit (e.g. already signed out)
+    // must NOT block starting the fresh OAuth login flow.
+    let logout = null;
+    if (reauth) {
+      logout = this.logout({ cwd });
+      if (logout.spawnError) {
+        return { ok: false, started: false, reauth: true, logout, error: logout.error || `Could not run ${this.cliCommand} logout before Re-OAuth.` };
+      }
+    }
+
+    const inv = det.nodeEntry
+      ? { cmd: process.execPath, args: [det.nodeEntry, ...loginArgs], shell: false }
+      : resolveInvocation(this.cliCommand, det.path, loginArgs);
 
     let spawnError = null;
     let exitCode = null;
