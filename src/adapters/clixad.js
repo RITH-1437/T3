@@ -8,6 +8,10 @@ export class ClixadAdapter extends BaseCLIAdapter {
     return ['login'];
   }
 
+  needsInteractiveTerminal() {
+    return true;
+  }
+
   checkAuthStatus(resolvedPath) {
     try {
       const mjs = resolvedPath && process.platform === 'win32'

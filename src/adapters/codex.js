@@ -3,7 +3,7 @@ import { BaseCLIAdapter, resolveInvocation } from './base.js';
 
 export class CodexAdapter extends BaseCLIAdapter {
   getLoginArgs() {
-    return ['login'];
+    return ['login', '--device-auth'];
   }
 
   checkAuthStatus(resolvedPath) {

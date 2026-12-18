@@ -11,6 +11,8 @@ const state = {
   messages: [],
   memories: [],
   audits: [],
+  logs: [],
+  logFilter: 'debug',
   settings: {},
   stats: {},
   latestTaskId: null,
@@ -598,6 +600,8 @@ async function loadSettingsAndAudit() {
   $('settingMaxParallel').value = settings.maxParallelTasks ?? 3;
   $('settingTimeout').value = settings.taskTimeoutMs ?? 300000;
   if ($('settingContextLimit')) $('settingContextLimit').value = settings.contextTokenLimit ?? 400000;
+  if ($('settingLogLevel')) $('settingLogLevel').value = settings.logLevel || 'info';
+  if ($('debugLogLevel')) $('debugLogLevel').value = state.logFilter || settings.logLevel || 'debug';
   $('settingApproval').checked = !!settings.requireCommandApproval;
   if ($('settingWriteAccess')) $('settingWriteAccess').checked = settings.agentWriteAccess !== false;
   if ($('settingFullAccess')) $('settingFullAccess').checked = settings.agentFullAccess === true;
@@ -607,6 +611,36 @@ async function loadSettingsAndAudit() {
   if (tzSel) tzSel.value = localStorage.getItem('t3_timezone') || 'auto';
   renderEnvInfo();
   renderAudits();
+  await loadDebugLogs();
+}
+
+async function loadDebugLogs() {
+  const el = $('debugLogList'); if (!el) return;
+  try {
+    const level = $('debugLogLevel')?.value || state.logFilter || 'debug';
+    state.logFilter = level;
+    const data = await api(`/api/logs?level=${encodeURIComponent(level)}&limit=200`);
+    state.logs = Array.isArray(data.entries) ? data.entries : [];
+    if (data.level && state.settings) state.settings.logLevel = data.level;
+    renderDebugLogs();
+  } catch (err) {
+    el.innerHTML = `<div class="empty">Could not load logs: ${esc(err.message)}</div>`;
+  }
+}
+
+function renderDebugLogs() {
+  const el = $('debugLogList'); if (!el) return;
+  const items = state.logs.slice(-200);
+  if (!items.length) { el.innerHTML = '<div class="empty">No log entries at this level.</div>'; return; }
+  el.innerHTML = items.map(e => {
+    const meta = e.meta === null || e.meta === undefined ? '' :
+      (typeof e.meta === 'object' ? Object.entries(e.meta).map(([k, v]) => `${esc(k)}=${esc(v)}`).join(' · ') : esc(e.meta));
+    return `<div class="debug-log-entry debug-log-${esc(e.level)}">
+      <div class="debug-log-head"><span class="debug-log-level">${esc(String(e.level).toUpperCase())}</span><span class="debug-log-time">${esc(fmtTime(e.ts))}</span><span class="debug-log-msg">${esc(e.message)}</span></div>
+      ${meta ? `<div class="debug-log-meta">${meta}</div>` : ''}
+    </div>`;
+  }).join('');
+  el.scrollTop = el.scrollHeight;
 }
 
 function renderEnvInfo() {
@@ -617,6 +651,7 @@ function renderEnvInfo() {
     <div class="kv"><div class="k">Context Archive Port</div><div class="v">http://${esc(s.host || '127.0.0.1')}:${esc(s.archivePort || 7434)} (auto at ${esc(Number(s.contextTokenLimit || 400000).toLocaleString())} tok)</div></div>
     <div class="kv"><div class="k">Workspace root</div><div class="v">${esc(short(s.workspaceRoot || '-', 50))}</div></div>
     <div class="kv"><div class="k">DB path</div><div class="v">${esc(s.dbPath || './data/t3.db')}</div></div>
+    <div class="kv"><div class="k">Debug log level</div><div class="v">${esc(s.logLevel || 'info')}</div></div>
     <div class="kv"><div class="k">Command approval</div><div class="v">${s.requireCommandApproval ? 'required for dangerous ops' : 'off'}</div></div>
     <div class="kv"><div class="k">Agent file edits</div><div class="v">${s.agentFullAccess === true ? 'full access: no prompts, no sandbox' : (s.agentWriteAccess !== false ? 'allowed for implementation steps' : 'read-only')}</div></div>
     <div class="kv"><div class="k">Access</div><div class="v">${s.authRequired ? 'token required' : 'loopback only (no token)'}</div></div>
@@ -1051,6 +1086,7 @@ function bindUI() {
         maxParallelTasks: Number($('settingMaxParallel').value),
         taskTimeoutMs: Number($('settingTimeout').value),
         contextTokenLimit: $('settingContextLimit') ? Number($('settingContextLimit').value) : undefined,
+        logLevel: $('settingLogLevel') ? $('settingLogLevel').value : undefined,
         requireCommandApproval: $('settingApproval').checked,
         agentWriteAccess: $('settingWriteAccess') ? $('settingWriteAccess').checked : undefined,
         agentFullAccess: $('settingFullAccess') ? $('settingFullAccess').checked : undefined,
@@ -1066,6 +1102,13 @@ function bindUI() {
       await loadSettingsAndAudit(); await loadStats();
     } catch (err) { $('settingsStatus').textContent = `Error: ${err.message}`; }
   });
+
+  $('refreshLogsBtn')?.addEventListener('click', () => loadDebugLogs().catch(showErr));
+  $('clearLogsBtn')?.addEventListener('click', async () => {
+    try { await api('/api/logs', { method: 'DELETE' }); await loadDebugLogs(); toast('Debug log cleared.', 'ok'); }
+    catch (err) { showErr(err); }
+  });
+  $('debugLogLevel')?.addEventListener('change', () => loadDebugLogs().catch(showErr));
 
   // Delegated actions
   document.body.addEventListener('click', async (e) => {
@@ -1097,7 +1140,7 @@ function bindUI() {
           if (login.ok) {
             const detail = login.output ? ` — ${short(login.output, 140)}` : ' Complete in browser.';
             toast(`${agent.name} (${login.command})${detail}`, 'ok', 7000);
-            if (login.authUrl || login.needsCode) {
+            if (login.authUrl || login.needsCode || login.deviceCode) {
               showModal(`OAuth Login — ${agent.name}`, `
                 <p class="form-note" style="margin-bottom:12px">1. Open the official OAuth link below and sign in.</p>
                 ${login.authUrl ? `
@@ -1106,14 +1149,23 @@ function bindUI() {
                     <a class="btn btn-primary btn-sm" href="${esc(login.authUrl)}" target="_blank" rel="noopener noreferrer" style="text-decoration:none">Open OAuth Page</a>
                     <button type="button" class="btn btn-ghost btn-sm" id="copyOauthUrlBtn">Copy Link</button>
                   </div>` : ''}
-                <p class="form-note" style="margin-bottom:8px">2. Paste the authorization code from your browser below and click <strong>Submit Code</strong>:</p>
-                <form id="oauthCodeForm" class="model-edit-form">
-                  <input id="oauthCodeInput" class="input" placeholder="Paste OAuth authorization code here..." required />
-                  <button type="submit" class="btn btn-primary btn-sm">Submit Code</button>
-                </form>
+                ${login.deviceCode ? `
+                  <p class="form-note" style="margin-bottom:8px">2. Enter this one-time device code in your browser:</p>
+                  <div class="inline-actions" style="margin-bottom:12px">
+                    <code class="confirm-detail" style="margin:0;font-size:16px;font-weight:700;letter-spacing:2px">${esc(login.deviceCode)}</code>
+                    <button type="button" class="btn btn-primary btn-sm" id="copyDeviceCodeBtn">Copy Code</button>
+                  </div>` : `
+                  <p class="form-note" style="margin-bottom:8px">2. Paste the authorization code from your browser below and click <strong>Submit Code</strong>:</p>
+                  <form id="oauthCodeForm" class="model-edit-form">
+                    <input id="oauthCodeInput" class="input" placeholder="Paste OAuth authorization code here..." required />
+                    <button type="submit" class="btn btn-primary btn-sm">Submit Code</button>
+                  </form>`}
               `);
               $('copyOauthUrlBtn')?.addEventListener('click', async (ev) => {
                 try { await navigator.clipboard.writeText(login.authUrl); ev.currentTarget.textContent = 'Copied ✓'; } catch {}
+              });
+              $('copyDeviceCodeBtn')?.addEventListener('click', async (ev) => {
+                try { await navigator.clipboard.writeText(login.deviceCode); ev.currentTarget.textContent = 'Copied ✓'; } catch {}
               });
               $('oauthCodeForm')?.addEventListener('submit', async (ev) => {
                 ev.preventDefault();
@@ -1353,6 +1405,7 @@ function debounce(fn, ms) { let t; return (...args) => { clearTimeout(t); t = se
 
 async function init() {
   bindUI();
+  setInterval(() => { if (state.view === 'settings') loadDebugLogs().catch(() => {}); }, 5000);
   collabCtrl.init();
   connectEvents();
   try {

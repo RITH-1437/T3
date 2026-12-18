@@ -3,7 +3,7 @@ import { BaseCLIAdapter, resolveInvocation } from './base.js';
 
 export class AgyAdapter extends BaseCLIAdapter {
   getLoginArgs() {
-    return ['login'];
+    return ['login', '--no-browser'];
   }
 
   checkAuthStatus(resolvedPath) {

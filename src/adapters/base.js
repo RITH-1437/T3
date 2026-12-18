@@ -92,23 +92,68 @@ export class BaseCLIAdapter {
     }
   }
 
+  /** Override when the CLI's login command is a full-screen TUI/TTY prompt that needs a visible terminal window. */
+  needsInteractiveTerminal() { return false; }
+
   /** Launch the CLI's official OAuth browser sign-in flow and capture the clean verification URL. */
   async startOAuthLogin({ cwd = process.cwd(), reauth = false, onComplete } = {}) {
     const det = this.detect({ force: true });
     if (!det.installed) {
-      return { ok: false, error: `${this.cliCommand} is not installed or not on PATH.` };
+      return { ok: false, started: false, error: `${this.cliCommand} is not installed or not on PATH.` };
     }
     if (this._pendingLogin?.child) {
       try { killProcessTree(this._pendingLogin.child); } catch {}
       this._pendingLogin = null;
     }
+    let logout = null;
     if (reauth) {
-      this.logout({ cwd });
+      logout = this.logout({ cwd });
+      if (!logout.ok) {
+        return { ok: false, started: false, reauth: true, logout, error: logout.error || `Could not sign out of ${this.cliCommand} before Re-OAuth.` };
+      }
     }
     const loginArgs = this.getLoginArgs();
     const inv = det.nodeEntry
       ? { cmd: process.execPath, args: [det.nodeEntry, ...loginArgs], shell: false }
       : resolveInvocation(this.cliCommand, det.path, loginArgs);
+    const command = `${this.cliCommand} ${loginArgs.join(' ')}`;
+
+    // Interactive TUI / TTY logins (e.g. opencode auth login, clixad login) cannot run over piped stdio.
+    if (this.needsInteractiveTerminal() && process.platform === 'win32') {
+      try {
+        const win = spawn('cmd.exe', ['/c', 'start', `T3-OAuth-${this.id}`, 'cmd.exe', '/k', command], {
+          cwd,
+          detached: true,
+          stdio: 'ignore',
+          windowsHide: false,
+        });
+        win.unref?.();
+        return {
+          ok: true,
+          started: true,
+          interactiveTerminal: true,
+          reauth: !!reauth,
+          logout,
+          command,
+          authUrl: null,
+          deviceCode: null,
+          needsCode: false,
+          output: `Opened interactive terminal window running "${command}". Complete sign-in there, then click Refresh Status.`,
+        };
+      } catch (err) {
+        return { ok: false, started: false, reauth: !!reauth, logout, command, error: err?.message || String(err) };
+      }
+    }
+
+    let spawnError = null;
+    let exitCode = null;
+    let completionSent = false;
+    let finishWait = () => {};
+    const completeOnce = (info) => {
+      if (completionSent) return;
+      completionSent = true;
+      onComplete?.(info);
+    };
 
     const child = spawn(inv.cmd, inv.args, {
       cwd,
@@ -119,42 +164,57 @@ export class BaseCLIAdapter {
 
     const extractCleanUrl = (raw) => {
       const s = String(raw || '');
-      // Prefer OSC-8 hyperlink target if the CLI emitted one (\x1b]8;;URL\x07)
-      const osc = s.match(/\x1B\]8;;(https?:\/\/[^\x07\x1B\s"'<>]+)(?:\x07|\x1B\\)/i);
-      if (osc) return osc[1].replace(/[.,;:)\]]+$/, '');
+      // Prefer OSC-8 hyperlink targets (\x1b]8;;URL\x07), then plain URLs; last wins.
+      const osc = [...s.matchAll(/\x1B\]8;;(https?:\/\/[^\x07\x1B\s"'<>]+)(?:\x07|\x1B\\)/gi)].map(m => m[1]).reverse();
       const stripped = s
         .replace(/\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)/g, '')
         .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '');
-      const m = stripped.match(/https?:\/\/[^\s"'<>`\x00-\x1F\x7F]+/i);
-      return m ? m[0].replace(/[.,;:)\]]+$/, '') : null;
+      const plain = [...stripped.matchAll(/https?:\/\/[^\s"'<>`\x00-\x1F\x7F]+/gi)].map(m => m[0]).reverse();
+      for (const candidate of [...osc, ...plain]) {
+        const clean = candidate.replace(/[.,;:)\]]+$/, '');
+        try {
+          const parsed = new URL(clean);
+          if (parsed.protocol === 'https:' || parsed.protocol === 'http:') return clean;
+        } catch {}
+      }
+      return null;
     };
 
+    let raw = '';
     let output = '';
     let authUrl = null;
     let settledWait = false;
-    let doneWait = null;
+    let urlTimer = null;
 
     this._pendingLogin = { child, startedAt: Date.now(), onComplete };
 
     const collect = (d) => {
-      output += redactSecrets(d.toString('utf8'));
-      if (output.length > 8000) output = output.slice(-8000);
-      if (!authUrl) {
-        const found = extractCleanUrl(output);
-        if (found) {
-          authUrl = found;
-          // Give 300ms for any trailing prompt ("Paste code here...") to arrive
-          setTimeout(() => doneWait?.(), 300);
-        }
+      raw += d.toString('utf8');
+      if (raw.length > 8000) raw = raw.slice(-8000);
+      output = redactSecrets(raw);
+      // Keep refreshing: a URL split across chunks must not stay truncated.
+      const found = extractCleanUrl(raw);
+      if (found && found !== authUrl) {
+        authUrl = found;
+        // Give 500ms for any trailing prompt ("Paste code here..." or one-time device code) to arrive
+        if (!urlTimer) urlTimer = setTimeout(() => finishWait(), 500);
       }
     };
     child.stdout?.on('data', collect);
     child.stderr?.on('data', collect);
     child.on('close', (code) => {
+      exitCode = code;
       if (this._pendingLogin?.child === child) this._pendingLogin = null;
       this._detectCache = null;
-      onComplete?.({ ok: code === 0, exitCode: code, output });
-      doneWait?.();
+      completeOnce({ ok: code === 0, exitCode: code, output });
+      finishWait();
+    });
+    child.once('error', (err) => {
+      spawnError = err;
+      if (this._pendingLogin?.child === child) this._pendingLogin = null;
+      this._detectCache = null;
+      completeOnce({ ok: false, error: err?.message || String(err), output });
+      finishWait();
     });
 
     await new Promise((r) => {
@@ -162,28 +222,29 @@ export class BaseCLIAdapter {
         if (settledWait) return;
         settledWait = true;
         clearTimeout(t);
+        clearTimeout(urlTimer);
         r();
       };
-      doneWait = finish;
+      finishWait = finish;
       const t = setTimeout(finish, 4500);
-      child.once('error', finish);
     });
 
     const cleanOut = output
       .replace(/\x1B\][^\x07\x1B]*(?:\x07|\x1B\\)/g, '')
       .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '')
       .trim();
-    const needsCode = /paste code|enter code|verification code|authorization code/i.test(cleanOut);
-    return {
-      ok: true,
-      started: true,
-      reauth: !!reauth,
-      pid: child.pid ?? null,
-      command: `${this.cliCommand} ${loginArgs.join(' ')}`,
-      authUrl: authUrl || extractCleanUrl(output),
-      needsCode,
-      output: short(cleanOut, 600),
-    };
+    const cleanWithoutUrls = cleanOut.replace(/https?:\/\/\S+/gi, '');
+    const deviceCodeMatch = cleanWithoutUrls.match(/\b([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b/);
+    const deviceCode = deviceCodeMatch ? deviceCodeMatch[1] : null;
+    const needsCode = !deviceCode && /paste code|enter code|verification code|authorization code/i.test(cleanOut);
+    const base = { reauth: !!reauth, logout, command, output: short(cleanOut, 600), authUrl, deviceCode, needsCode };
+    if (spawnError) {
+      return { ...base, ok: false, started: false, error: `Failed to start ${this.cliCommand} login: ${spawnError.message || spawnError}` };
+    }
+    if (exitCode !== null && exitCode !== 0) {
+      return { ...base, ok: false, started: false, exitCode, error: `${this.cliCommand} login exited with code ${exitCode}.` };
+    }
+    return { ...base, ok: true, started: true, pid: child.pid ?? null };
   }
 
   /** Submit a pasted OAuth verification code to the pending interactive login CLI process. */

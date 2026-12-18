@@ -6,6 +6,10 @@ export class OpenCodeAdapter extends BaseCLIAdapter {
     return ['auth', 'login'];
   }
 
+  needsInteractiveTerminal() {
+    return true;
+  }
+
   getLogoutArgs() {
     return ['auth', 'logout'];
   }
