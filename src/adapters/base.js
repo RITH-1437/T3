@@ -116,11 +116,15 @@ export class BaseCLIAdapter {
     // Never run a hidden non-TTY logout for interactive CLIs (it hangs TUI pickers like `opencode auth logout`).
     if (this.needsInteractiveTerminal() && process.platform === 'win32') {
       try {
-        const win = spawn('cmd.exe', ['/c', 'start', `T3-OAuth-${this.id}`, 'cmd.exe', '/k', command], {
+        // Use Start-Process via PowerShell so cmd.exe's quirky `start "title"` quoting never eats the command.
+        const safeCwd = String(cwd || process.cwd()).replace(/'/g, "''");
+        const safeCmd = command.replace(/'/g, "''");
+        const psScript = `Start-Process -FilePath 'cmd.exe' -WorkingDirectory '${safeCwd}' -ArgumentList '/k','${safeCmd}'`;
+        const win = spawn('powershell.exe', ['-NoProfile', '-WindowStyle', 'Hidden', '-Command', psScript], {
           cwd,
           detached: true,
           stdio: 'ignore',
-          windowsHide: false,
+          windowsHide: true,
         });
         win.unref?.();
         return {

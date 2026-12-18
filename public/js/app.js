@@ -1140,7 +1140,35 @@ function bindUI() {
           if (login.ok) {
             const detail = login.output ? ` — ${short(login.output, 140)}` : ' Complete in browser.';
             toast(`${agent.name} (${login.command})${detail}`, 'ok', 7000);
-            if (login.authUrl || login.needsCode || login.deviceCode) {
+            if (login.interactiveTerminal) {
+              showModal(`Interactive Login — ${agent.name}`, `
+                <p class="form-note" style="margin-bottom:12px">1. A terminal window was opened running <code class="inline-code">${esc(login.command)}</code>. Complete sign-in inside that window.</p>
+                <div class="confirm-detail" style="margin-bottom:12px">${esc(login.command)}</div>
+                <div class="inline-actions">
+                  <button type="button" class="btn btn-ghost btn-sm" id="copyCliCmdBtn">Copy Command</button>
+                  <button type="button" class="btn btn-primary btn-sm" id="refreshOauthStatusBtn">Refresh Status</button>
+                </div>
+              `);
+              $('copyCliCmdBtn')?.addEventListener('click', async (ev) => {
+                try { await navigator.clipboard.writeText(login.command); ev.currentTarget.textContent = 'Copied ✓'; } catch {}
+              });
+              $('refreshOauthStatusBtn')?.addEventListener('click', async (ev) => {
+                const b = ev.currentTarget;
+                setBtnLoading(b, true, 'Checking...');
+                try {
+                  await api('/api/agents/detect', { method: 'POST', body: '{}' });
+                  await loadAgents();
+                  const updated = state.agents.find(a => a.id === id);
+                  if (updated?.auth_status === 'authenticated') {
+                    toast(`${agent.name} connected!`, 'ok');
+                    hideModal();
+                  } else {
+                    toast(`${agent.name} is still ${updated?.auth_status || 'unauthorized'}. Finish login in the terminal first.`, 'warn');
+                  }
+                } catch (err) { showErr(err); }
+                finally { setBtnLoading(b, false); }
+              });
+            } else if (login.authUrl || login.needsCode || login.deviceCode) {
               showModal(`OAuth Login — ${agent.name}`, `
                 <p class="form-note" style="margin-bottom:12px">1. Open the official OAuth link below and sign in.</p>
                 ${login.authUrl ? `
