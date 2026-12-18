@@ -981,6 +981,77 @@ textarea { resize: vertical; min-height: 84px; line-height: 1.5; }
 .chat-msg.kind-question, .chat-msg.kind-answer { border-left: 3px solid #38bdf8; }
 .chat-msg.kind-control { border-left: 3px solid var(--warn); }
 
+/* Thinking bubble: an agent is working on a reply */
+.chat-msg.kind-thinking {
+  border-left: 3px solid var(--warn);
+  border-style: dashed solid dashed solid;
+  background: var(--surface);
+  animation: t3ThinkingIn 0.25s ease-out, t3ThinkingGlow 2.4s ease-in-out 0.25s infinite;
+}
+.thinking-avatar { animation: t3Pulse 1.6s ease-in-out infinite; }
+.kind-tag-thinking { color: #fbbf24; border-color: var(--warn-border, rgba(245, 158, 11, 0.32)); background: var(--warn-soft); }
+.thinking-line { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 13px; color: var(--text-2); }
+.thinking-phrase { font-weight: 500; }
+.thinking-task {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: var(--muted-2);
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+.typing-dots { display: inline-flex; gap: 3px; align-items: center; }
+.typing-dots i {
+  width: 6px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--warn);
+  opacity: 0.35;
+  animation: t3TypingDot 1.2s ease-in-out infinite;
+}
+.typing-dots i:nth-child(2) { animation-delay: 0.15s; }
+.typing-dots i:nth-child(3) { animation-delay: 0.3s; }
+.thinking-preview {
+  margin: 8px 0 0;
+  padding: 8px 10px;
+  max-height: 96px;
+  overflow: hidden;
+  border-radius: 8px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+  -webkit-mask-image: linear-gradient(to bottom, transparent 0, #000 22px);
+  mask-image: linear-gradient(to bottom, transparent 0, #000 22px);
+}
+.typing-caret {
+  display: inline-block;
+  width: 7px;
+  height: 12px;
+  margin-left: 2px;
+  vertical-align: -2px;
+  background: var(--warn);
+  animation: t3Caret 1s steps(1) infinite;
+}
+@keyframes t3TypingDot {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.35; }
+  30% { transform: translateY(-4px); opacity: 1; }
+}
+@keyframes t3Caret { 50% { opacity: 0; } }
+@keyframes t3ThinkingIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+@keyframes t3ThinkingGlow {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(245, 158, 11, 0); }
+  50% { box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.10); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .chat-msg.kind-thinking, .thinking-avatar, .typing-dots i, .typing-caret { animation: none; }
+  .typing-dots i { opacity: 0.8; }
+}
+
 .chat-msg-avatar {
   width: 28px;
   height: 28px;

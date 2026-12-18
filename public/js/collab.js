@@ -71,6 +71,9 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     composerNewMode: false,
     unreadByChannel: new Map(),
     liveStreamSnippets: new Map(), // agentId -> { text, updatedAt }
+    liveTails: new Map(), // agentId -> { text, sessionId, updatedAt }: rolling tail of streamed output
+    busySince: new Map(), // agentId -> ms timestamp the agent started its current turn
+    thinkingTimer: null,
     commands: [],
     cmdActiveIndex: 0,
     ws: null,
@@ -390,16 +393,19 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       filtered = filtered.filter(m => ['finding', 'conflict'].includes(m.kind));
     }
 
-    if (!filtered.length) {
+    const thinking = renderThinkingBubbles();
+    if (!filtered.length && !thinking) {
       stream.innerHTML = '<div class="empty">No messages in this channel yet.</div>';
       renderLiveBanner();
+      syncThinkingTicker();
       return;
     }
 
     const wasNearBottom = (stream.scrollHeight - stream.scrollTop - stream.clientHeight) < 120;
-    stream.innerHTML = filtered.map(m => renderMessageBubble(m)).join('');
+    stream.innerHTML = filtered.map(m => renderMessageBubble(m)).join('') + thinking;
     if (wasNearBottom) stream.scrollTop = stream.scrollHeight;
     renderLiveBanner();
+    syncThinkingTicker();
   }
 
   function renderMessageBubble(m) {
@@ -437,6 +443,106 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         </div>
       </div>
     `;
+  }
+
+  // ---- "Thinking" bubbles: shown in the chat while an agent is working on a reply ----
+  const THINKING_PHRASES = ['Thinking', 'Considering', 'Working on it', 'Composing a reply'];
+  const THINKING_TAIL_CHARS = 600;
+
+  function noteBusy(agent) {
+    if (!agent?.id) return;
+    if (agent.status === 'busy') {
+      if (!collab.busySince.has(agent.id)) {
+        const started = Date.parse(agent.updated_at || '') || Date.now();
+        collab.busySince.set(agent.id, Math.min(started, Date.now()));
+        collab.liveTails.delete(agent.id); // a new turn starts with an empty preview
+      }
+    } else {
+      collab.busySince.delete(agent.id);
+      collab.liveTails.delete(agent.id);
+    }
+  }
+
+  // Agents working for what the user is looking at: this session's team, or the open direct channel.
+  function thinkingAgents() {
+    const s = collab.activeSession;
+    if (!s || collab.composerNewMode) return [];
+    const busy = (getState().agents || []).filter(a => a.status === 'busy');
+    if (!busy.length) return [];
+    if (collab.channel.startsWith('agent:')) {
+      const aid = collab.channel.slice('agent:'.length);
+      return busy.filter(a => a.id === aid);
+    }
+    const ids = new Set([
+      ...(s.participants || []),
+      ...((s.runs || []).filter(r => r.status === 'running' || r.status === 'queued').map(r => r.agent_id)),
+      ...((s.plan?.steps || []).filter(st => st.status === 'running').map(st => st.agentId)),
+    ]);
+    for (const [aid, tail] of collab.liveTails) if (tail.sessionId === s.id) ids.add(aid);
+    return busy.filter(a => ids.has(a.id) || ids.has(a.parent_id));
+  }
+
+  function fmtElapsed(ms) {
+    const sec = Math.max(0, Math.floor(ms / 1000));
+    return sec < 60 ? `${sec}s` : `${Math.floor(sec / 60)}m ${String(sec % 60).padStart(2, '0')}s`;
+  }
+
+  function thinkingPhrase(agentId) {
+    const since = collab.busySince.get(agentId) || Date.now();
+    const idx = Math.floor((Date.now() - since) / 3000) % THINKING_PHRASES.length;
+    return THINKING_PHRASES[idx];
+  }
+
+  function renderThinkingBubbles() {
+    // Agent lists can also be replaced by a full refresh (no events), so settle start times here too.
+    for (const a of getState().agents || []) noteBusy(a);
+    return thinkingAgents().map(a => {
+      const color = agentColor(a.id);
+      const since = collab.busySince.get(a.id) || Date.now();
+      const task = a.current_task ? short(a.current_task, 80) : '';
+      const tail = collab.liveTails.get(a.id)?.text || '';
+      const preview = tail ? tail.split('\n').filter(l => l.trim()).slice(-4).join('\n') : '';
+      return `
+        <div class="chat-msg kind-thinking" data-thinking-agent="${esc(a.id)}" role="status" aria-live="polite" aria-label="${esc(a.name)} is working on a reply">
+          <div class="chat-msg-avatar thinking-avatar" style="background:${color};color:#111">${esc(String(a.name || a.id).slice(0, 2).toUpperCase())}</div>
+          <div class="chat-msg-body">
+            <div class="chat-msg-head">
+              <span class="chat-msg-from">${esc(a.name)}</span>
+              <span class="chat-kind-tag kind-tag-thinking">Thinking</span>
+              <span class="chat-msg-time" data-thinking-elapsed>${esc(fmtElapsed(Date.now() - since))}</span>
+            </div>
+            <div class="thinking-line">
+              <span class="typing-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span class="thinking-phrase" data-thinking-phrase>${esc(thinkingPhrase(a.id))}…</span>
+              ${task ? `<span class="thinking-task">${esc(task)}</span>` : ''}
+            </div>
+            ${preview ? `<pre class="thinking-preview">${esc(preview)}<span class="typing-caret" aria-hidden="true"></span></pre>` : ''}
+          </div>
+        </div>`;
+    }).join('');
+  }
+
+  // Refresh only the elapsed time and phrase once a second; the bubbles themselves are rebuilt by
+  // renderChatStream when agents or output change.
+  function syncThinkingTicker() {
+    const active = document.querySelector('[data-thinking-agent]');
+    if (active && !collab.thinkingTimer) {
+      collab.thinkingTimer = setInterval(() => {
+        const nodes = document.querySelectorAll('[data-thinking-agent]');
+        if (!nodes.length) { clearInterval(collab.thinkingTimer); collab.thinkingTimer = null; return; }
+        nodes.forEach(node => {
+          const aid = node.dataset.thinkingAgent;
+          const since = collab.busySince.get(aid) || Date.now();
+          const el = node.querySelector('[data-thinking-elapsed]');
+          if (el) el.textContent = fmtElapsed(Date.now() - since);
+          const ph = node.querySelector('[data-thinking-phrase]');
+          if (ph) ph.textContent = `${thinkingPhrase(aid)}…`;
+        });
+      }, 1000);
+    } else if (!active && collab.thinkingTimer) {
+      clearInterval(collab.thinkingTimer);
+      collab.thinkingTimer = null;
+    }
   }
 
   function renderLiveBanner() {
@@ -708,10 +814,12 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         const idx = agents.findIndex(a => a.id === payload.id);
         if (idx >= 0) agents[idx] = { ...agents[idx], ...payload };
         else agents.push(payload);
+        noteBusy(agents.find(a => a.id === payload.id));
       }
       renderTeamRail();
       renderComposerAgentChips();
       renderLiveBanner();
+      scheduleRender(renderChatStream); // show / hide the agent's thinking bubble
       emitIndicators();
       return;
     }
@@ -767,9 +875,18 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     }
 
     if (event === 'run:output' && payload) {
-      if (payload.agent_id && payload.chunk) {
+      // Only agent output feeds the banner and thinking preview; T3's own [spawned ...] lines do not.
+      if (payload.agent_id && payload.chunk && payload.stream !== 'system') {
         collab.liveStreamSnippets.set(payload.agent_id, { text: payload.chunk, updatedAt: Date.now() });
         scheduleRender(renderLiveBanner);
+        {
+          const prev = collab.liveTails.get(payload.agent_id)?.text || '';
+          const text = (prev + payload.chunk).slice(-THINKING_TAIL_CHARS);
+          collab.liveTails.set(payload.agent_id, { text, sessionId: payload.session_id || null, updatedAt: Date.now() });
+          if (document.querySelector(`[data-thinking-agent="${CSS.escape(payload.agent_id)}"]`) || collab.activeSessionId === payload.session_id) {
+            scheduleRender(renderChatStream);
+          }
+        }
       }
       if (collab.activeSession && collab.activeSessionId === payload.session_id) {
         if (!collab.activeSession.logs) collab.activeSession.logs = [];
