@@ -18,6 +18,22 @@ T3 is a local-first AI agent command center that unifies **Codex CLI**, **Claude
 - 🤖 **Floating live chat** — click the bot button (bottom-right) to open the multi-agent chat workspace from any page; it shows an unread badge and pulses while agents are working. `Esc` closes it, ⤢ expands it.
 - 🛡️ **Safety** — no secrets in source, dangerous-command approval gate, workspace restriction, audit log, clone isolation, timeouts/limits.
 
+## ⌨️ Slash commands
+
+Type `/` in the Live Workspace composer (or click **/ Commands**) to open the command palette. It matches command names first, then descriptions; use ↑/↓ and Enter or Tab to pick, and it shows the expected arguments while you type them. The **×** button clears the composer.
+
+| Command | What it does |
+|---|---|
+| `/inspect` | Inspect the open session (plan steps, runs, messages, context, file changes), or the fleet when no session is open |
+| `/inspect @agent` | Agent detail: CLI path/version, auth, model, skills, clones, active runs. For a shadow clone it shows what it inherits from its parent and any drift |
+| `/inspect fleet` | All agents, clones and active runs |
+| `/clear`, `/compact` | Archive the session context to the Archive Port and clear the live chat (outside a session, `/clear` just clears the composer and last result) |
+| `/help` | Every command: `/status`, `/agents`, `/pause`, `/resume`, `/stop`, `/approve`, `/redirect`, `/clone`, `/remember`, `/test`, `/model`, `/skills`, `/skill` |
+
+Commands run outside a session show their result in a card above the composer; inside a session the reply is posted to the chat.
+
+Shadow clones are told they are clones of their parent (work only your step, don't redo siblings' work, don't hand the step back to the parent). `/model <agent> <model>` also updates clones that still follow the parent's model.
+
 ## 🚀 Quick start
 
 ### ✅ Prerequisites
@@ -75,7 +91,7 @@ Copy `.env.example` to `.env` (optional). All settings can also be edited in the
 |---|---|---|---|
 | Codex | `codex` | `codex exec --skip-git-repo-check --sandbox read-only\|workspace-write -` (prompt on stdin) | ✅ Real detection only |
 | Claude Code | `claude` | `claude -p --output-format text [--permission-mode acceptEdits]` (prompt on stdin) | ✅ Real detection only |
-| Antigravity | `agy` | `agy [--mode accept-edits] --print --output-format text <prompt>` | ✅ Real detection only |
+| Antigravity | `agy` | `agy --mode plan\|accept-edits --output-format text --disable-slash-commands --print=<prompt>` | ✅ Real detection + live ping |
 
 Write permission is only granted to implementation/delegation steps, and only while `T3_AGENT_WRITE_ACCESS` is on. Audit, review and Q&A steps run read-only. Detection results are cached for 60 s; **Re-detect** refreshes them.
 

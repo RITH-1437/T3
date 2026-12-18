@@ -2,6 +2,25 @@
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const short = (s, n = 160) => { const t = String(s || ''); return t.length > n ? t.slice(0, n) + '...' : t; };
+
+/** Safe, CSP-compliant rich text formatter (escapes all HTML first). */
+function formatRichText(raw) {
+  const text = String(raw ?? '');
+  if (!text) return '';
+  const parts = text.split(/```(?:[a-zA-Z0-9_-]+)?\n?([\s\S]*?)```/g);
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i % 2 === 1) {
+      out.push(`<pre class="code-block"><code>${esc(parts[i].replace(/\n$/, ''))}</code></pre>`);
+    } else if (parts[i]) {
+      const formatted = esc(parts[i])
+        .replace(/`([^`\n]+)`/g, '<code class="inline-code">$1</code>')
+        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+      out.push(`<p>${formatted}</p>`);
+    }
+  }
+  return out.join('');
+}
 const fmtClock = (iso) => {
   if (!iso) return '';
   try { return new Date(iso).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }); } catch { return ''; }
@@ -27,7 +46,14 @@ const KIND_LABELS = {
 // Messages that should light up the chat button's unread badge while the chat is closed.
 const NOTIFY_KINDS = new Set(['output', 'answer', 'question', 'finding', 'review', 'conflict', 'decision', 'summary', 'delegation']);
 
-export function createCollabController({ api, getState, onGlobalRefresh, onIndicators }) {
+export function createCollabController({ api, getState, onGlobalRefresh, onIndicators, onError, onToast }) {
+  const reportErr = (err) => {
+    console.error('[collab]', err);
+    if (onError) onError(err);
+  };
+  const notify = (msg, kind = 'info') => {
+    if (onToast) onToast(msg, kind);
+  };
   const collab = {
     open: false, // is the floating chat panel visible
     unreadWhileClosed: 0,
@@ -44,6 +70,8 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     composerNewMode: false,
     unreadByChannel: new Map(),
     liveStreamSnippets: new Map(), // agentId -> { text, updatedAt }
+    commands: [],
+    cmdActiveIndex: 0,
     ws: null,
     wsConnected: false,
   };
@@ -182,12 +210,30 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     const stopBtn = $('collabStopBtn');
     const approveBtn = $('collabApproveBtn');
     const redirectBtn = $('collabRedirectToggleBtn');
+    const compactBtn = $('collabCompactBtn');
 
-    if (pauseBtn) { pauseBtn.style.display = isRunning && !isPaused ? '' : 'none'; }
-    if (resumeBtn) { resumeBtn.style.display = isPaused ? '' : 'none'; }
-    if (approveBtn) { approveBtn.style.display = isAwaiting ? '' : 'none'; }
-    if (stopBtn) { stopBtn.disabled = !(isRunning || isPaused || isAwaiting); }
-    if (redirectBtn) { redirectBtn.disabled = !s; }
+    if (pauseBtn) pauseBtn.hidden = !(isRunning && !isPaused);
+    if (resumeBtn) resumeBtn.hidden = !isPaused;
+    if (approveBtn) approveBtn.hidden = !isAwaiting;
+    if (stopBtn) stopBtn.disabled = !(isRunning || isPaused || isAwaiting);
+    if (redirectBtn) redirectBtn.disabled = !s;
+    if (compactBtn) compactBtn.disabled = !s || !(s.messages?.length);
+
+    // Live Context Token Meter (auto-rollover at 100k tokens)
+    const meter = $('collabTokenMeter');
+    const tokText = $('collabTokenText');
+    const tokFill = $('collabTokenFill');
+    const limit = Number(s?.contextUsage?.limit || getState().settings?.contextTokenLimit || 100000);
+    const msgs = s?.messages || [];
+    const tokens = s?.contextUsage?.tokens ?? msgs.reduce((acc, m) => acc + Math.ceil(String(m.content || '').length / 4) + 12, 0);
+    const tokPct = Math.min(100, Math.round((tokens / Math.max(1, limit)) * 100));
+    const fmtK = (n) => n >= 1000 ? `${(n / 1000).toFixed(n >= 10000 ? 0 : 1)}k` : String(n);
+    if (tokText) tokText.textContent = `${fmtK(tokens)} / ${fmtK(limit)} tok`;
+    if (tokFill) tokFill.style.width = `${s ? tokPct : 0}%`;
+    if (meter) {
+      meter.classList.toggle('is-warn', tokPct >= 80 && tokPct < 95);
+      meter.classList.toggle('is-crit', tokPct >= 95);
+    }
 
     // Update redirect target selector
     const redirTarget = $('collabRedirectTarget');
@@ -260,6 +306,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
   function renderComposerAgentChips() {
     const chips = $('collabAgentChips');
     if (!chips) return;
+    chips.dataset.bound = '1';
     const prevChecked = new Set([...chips.querySelectorAll('input:checked')].map(i => i.value));
     const originals = (getState().agents || []).filter(a => a.type === 'original');
     chips.innerHTML = originals.map(a => `
@@ -284,18 +331,18 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       if (sub) sub.textContent = collab.activeSession && !collab.composerNewMode
         ? `Mission: ${short(collab.activeSession.objective, 90)}`
         : 'Submit a task to CEO T3 to launch real-time multi-agent collaboration.';
-      if (backBtn) backBtn.style.display = 'none';
+      if (backBtn) backBtn.hidden = true;
       if (composerInput) {
         composerInput.placeholder = collab.activeSession && !collab.composerNewMode
           ? 'Message team, redirect CEO T3, or @codex / @claude / @agy directly...'
-          : 'Describe your task for CEO T3 (e.g. Audit this project, fix bugs, add tests, and summarize)...';
+          : 'Describe your task for CEO T3... (Enter to launch, Shift+Enter for newline)';
       }
       if (submitBtn) submitBtn.textContent = (collab.activeSession && !collab.composerNewMode) ? 'Send' : 'Launch Team';
     } else {
       const aid = collab.channel.slice('agent:'.length);
       if (header) header.textContent = `@${aid} — ${agentLabel(aid)}`;
       if (sub) sub.textContent = `Direct individual conversation with ${agentLabel(aid)} (shared second brain active)`;
-      if (backBtn) backBtn.style.display = '';
+      if (backBtn) backBtn.hidden = false;
       if (composerInput) composerInput.placeholder = `Send a direct instruction or question to ${agentLabel(aid)}...`;
       if (submitBtn) submitBtn.textContent = `Send to ${agentLabel(aid)}`;
     }
@@ -375,8 +422,8 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
             <span class="chat-kind-tag kind-tag-${esc(kind)}">${esc(kindLabel)}</span>
             <span class="chat-msg-time">${esc(fmtClock(m.created_at))}</span>
           </div>
-          <div class="chat-msg-content">${esc(m.content)}</div>
-          ${chips.length ? `<div class="chat-msg-meta">${chips.join('')}</div>` : ''}
+          <div class="chat-msg-content">${formatRichText(m.content)}</div>
+          ${chips.length ? `<div class="chat-msg-foot">${chips.join('')}</div>` : ''}
         </div>
       </div>
     `;
@@ -387,13 +434,13 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     if (!el) return;
     const busyAgents = (getState().agents || []).filter(a => a.status === 'busy');
     if (!busyAgents.length) {
-      el.style.display = 'none';
+      el.hidden = true;
       el.innerHTML = '';
       return;
     }
-    el.style.display = 'flex';
+    el.hidden = false;
     el.innerHTML = `
-      <span class="live-pulse-dot"></span>
+      <span class="dot dot-busy"></span>
       <span class="live-banner-text">
         <strong>${busyAgents.map(a => esc(a.name)).join(', ')}</strong> working live
         ${(() => {
@@ -690,6 +737,8 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         if (!collab.activeSession.messages) collab.activeSession.messages = [];
         if (!collab.activeSession.messages.some(m => m.id === payload.id)) {
           collab.activeSession.messages.push(payload);
+          if (collab.activeSession.contextUsage) collab.activeSession.contextUsage.tokens = undefined;
+          scheduleRender(renderHeaderControls);
           if (!collab.open && payload.from_agent_id !== 'user' && NOTIFY_KINDS.has(payload.kind)) {
             collab.unreadWhileClosed++;
             emitIndicators();
@@ -727,6 +776,15 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
         collab.activeSession.changes.unshift(payload);
         if (collab.rightTab === 'preview') scheduleRender(renderPreview);
       }
+      return;
+    }
+
+    if (event === 'context:compacted' && payload) {
+      if (collab.activeSessionId === payload.sessionId) {
+        loadActiveSession(payload.sessionId);
+      }
+      notify(`Context archived (${(payload.clearedTokens || 0).toLocaleString()} tok → Archive Port) & cleared with Continuity Brief.`, 'ok');
+      onGlobalRefresh?.({ event: 'memory:created' });
       return;
     }
 
@@ -810,29 +868,48 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
 
     $('collabPauseBtn')?.addEventListener('click', async () => {
       if (!collab.activeSessionId) return;
-      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/pause`, { method: 'POST', body: '{}' });
+      try {
+        await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/pause`, { method: 'POST', body: '{}' });
+        notify('Session paused.', 'info');
+      } catch (err) { reportErr(err); }
     });
 
     $('collabResumeBtn')?.addEventListener('click', async () => {
       if (!collab.activeSessionId) return;
-      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/resume`, { method: 'POST', body: '{}' });
+      try {
+        await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/resume`, { method: 'POST', body: '{}' });
+        notify('Session resumed.', 'ok');
+      } catch (err) { reportErr(err); }
     });
 
     $('collabStopBtn')?.addEventListener('click', async () => {
       if (!collab.activeSessionId) return;
-      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/stop`, { method: 'POST', body: JSON.stringify({ reason: 'Stopped by user from Live Chat' }) });
+      try {
+        await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/stop`, { method: 'POST', body: JSON.stringify({ reason: 'Stopped by user from Live Workspace' }) });
+        notify('Stop requested for active session.', 'warn');
+      } catch (err) { reportErr(err); }
     });
 
     $('collabApproveBtn')?.addEventListener('click', async () => {
       if (!collab.activeSessionId) return;
-      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/approve`, { method: 'POST', body: '{}' });
+      try {
+        await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/approve`, { method: 'POST', body: '{}' });
+        notify('Session approved and running.', 'ok');
+      } catch (err) { reportErr(err); }
     });
 
     $('collabRedirectToggleBtn')?.addEventListener('click', () => {
       const bar = $('collabRedirectBar');
       if (!bar) return;
-      bar.style.display = bar.style.display === 'none' || !bar.style.display ? 'flex' : 'none';
-      if (bar.style.display === 'flex') $('collabRedirectInput')?.focus();
+      bar.hidden = !bar.hidden;
+      if (!bar.hidden) $('collabRedirectInput')?.focus();
+    });
+
+    $('collabOptionsToggle')?.addEventListener('click', (e) => {
+      const extra = $('collabExtraOptions');
+      if (!extra) return;
+      extra.hidden = !extra.hidden;
+      e.currentTarget.setAttribute('aria-expanded', String(!extra.hidden));
     });
 
     $('collabRedirectForm')?.addEventListener('submit', async (e) => {
@@ -841,19 +918,41 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       const instruction = $('collabRedirectInput').value.trim();
       if (!instruction) return;
       const targetAgentId = $('collabRedirectTarget').value || null;
-      await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/redirect`, {
-        method: 'POST',
-        body: JSON.stringify({ instruction, targetAgentId }),
-      });
-      $('collabRedirectInput').value = '';
-      $('collabRedirectBar').style.display = 'none';
+      try {
+        await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/redirect`, {
+          method: 'POST',
+          body: JSON.stringify({ instruction, targetAgentId }),
+        });
+        $('collabRedirectInput').value = '';
+        $('collabRedirectBar').hidden = true;
+        notify('Redirect instruction applied.', 'ok');
+      } catch (err) { reportErr(err); }
+    });
+
+    $('collabCompactBtn')?.addEventListener('click', async () => {
+      if (!collab.activeSessionId) return;
+      try {
+        const res = await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/compact`, {
+          method: 'POST',
+          body: JSON.stringify({ force: true, reason: 'manual_compact' }),
+        });
+        if (res.compacted) {
+          await loadActiveSession(collab.activeSessionId);
+          notify(`Archived ${res.clearedMessages} msg(s) (${res.clearedTokens.toLocaleString()} tok) to Archive Port & refreshed context.`, 'ok');
+        } else {
+          notify('No context messages to compact.', 'info');
+        }
+      } catch (err) { reportErr(err); }
     });
 
     $('collabQuickCloneBtn')?.addEventListener('click', async () => {
-      const originals = (getState().agents || []).filter(a => a.type === 'original' && a.status !== 'offline');
-      const parent = originals[0]?.id || 'codex';
-      await api('/api/clones', { method: 'POST', body: JSON.stringify({ parentId: parent }) });
-      onGlobalRefresh?.({ event: 'agent:update' });
+      try {
+        const originals = (getState().agents || []).filter(a => a.type === 'original' && a.status !== 'offline');
+        const parent = originals[0]?.id || 'codex';
+        const c = await api('/api/clones', { method: 'POST', body: JSON.stringify({ parentId: parent }) });
+        notify(`Spawned shadow clone ${c.name}.`, 'ok');
+        onGlobalRefresh?.({ event: 'agent:update' });
+      } catch (err) { reportErr(err); }
     });
 
     $('collabTerminalAgentFilter')?.addEventListener('change', (e) => {
@@ -870,18 +969,22 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       const title = $('collabQuickBrainTitle').value.trim();
       const content = $('collabQuickBrainContent').value.trim();
       if (!title || !content) return;
-      await api('/api/memories', {
-        method: 'POST',
-        body: JSON.stringify({ title, content, category: 'decisions', tags: ['live-chat'] }),
-      });
-      $('collabQuickBrainTitle').value = '';
-      $('collabQuickBrainContent').value = '';
-      renderSessionBrain();
+      try {
+        await api('/api/memories', {
+          method: 'POST',
+          body: JSON.stringify({ title, content, category: 'decisions', tags: ['live-chat'] }),
+        });
+        $('collabQuickBrainTitle').value = '';
+        $('collabQuickBrainContent').value = '';
+        notify('Saved to Shared Brain.', 'ok');
+        renderSessionBrain();
+      } catch (err) { reportErr(err); }
     });
 
     // Main composer submit
     $('collabComposerForm')?.addEventListener('submit', async (e) => {
       e.preventDefault();
+      hideCmdPalette();
       const input = $('collabComposerInput');
       const text = input.value.trim();
       if (!text) return;
@@ -889,19 +992,55 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       const submitBtn = $('collabComposerSubmit');
       if (submitBtn) submitBtn.disabled = true;
       try {
+        // Handle slash control commands (/help, /status, /pause, /stop, /compact, /clone, /test, /remember, /model...)
+        if (text.startsWith('/')) {
+          if (collab.activeSession && !collab.composerNewMode) {
+            await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/messages`, {
+              method: 'POST',
+              body: JSON.stringify({ channel: collab.channel, content: text }),
+            });
+            input.value = '';
+          } else if (/^\/clear\s*$/i.test(text)) {
+            // Nothing to archive without an open session: clear the composer and last result.
+            input.value = '';
+            hideCmdResult();
+            notify('Cleared.', 'ok');
+          } else {
+            let res;
+            try {
+              res = await api('/api/commands', {
+                method: 'POST',
+                body: JSON.stringify({ command: text, sessionId: collab.activeSessionId || null, channel: collab.channel }),
+              });
+            } catch (err) {
+              // The API answers failed commands with HTTP 400 plus the command's own message.
+              const body = err?.body || err?.data;
+              if (body?.handled) res = body;
+              else throw err;
+            }
+            input.value = '';
+            showCmdResult(res);
+            onGlobalRefresh?.({ event: 'agent:update' });
+          }
+          return;
+        }
+
         if (!collab.activeSession || collab.composerNewMode) {
-          const mode = $('collabModeSelect')?.value || 'collaborative';
-          const cloneCount = Number($('collabCloneCount')?.value || 0);
+          const isDirectChannel = collab.channel.startsWith('agent:');
+          const directAgentId = isDirectChannel ? collab.channel.slice('agent:'.length) : null;
+          const mode = directAgentId ? 'single' : ($('collabModeSelect')?.value || 'collaborative');
+          const cloneCount = directAgentId ? 0 : Number($('collabCloneCount')?.value || 0);
           const requireApproval = !!$('collabRequireApproval')?.checked;
           const workspace = $('collabWorkspaceInput')?.value.trim() || undefined;
-          const agentIds = [...document.querySelectorAll('input[name="collabAgent"]:checked')].map(i => i.value);
+          const checkedAgents = [...document.querySelectorAll('input[name="collabAgent"]:checked')].map(i => i.value);
+          const agentIds = directAgentId ? [directAgentId] : (checkedAgents.length ? checkedAgents : undefined);
 
           const res = await api('/api/sessions', {
             method: 'POST',
             body: JSON.stringify({
               objective: text,
               mode,
-              agentIds: agentIds.length ? agentIds : undefined,
+              agentIds,
               cloneCount,
               requireApproval,
               workspace,
@@ -910,12 +1049,13 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
           });
           input.value = '';
           collab.composerNewMode = false;
-          collab.channel = 'team';
+          collab.channel = directAgentId ? `agent:${directAgentId}` : 'team';
           if (res?.session?.id) {
             collab.activeSessionId = res.session.id;
             await loadSessions(false);
             await loadActiveSession(res.session.id);
           }
+          notify('Mission launched.', 'ok');
         } else {
           await api(`/api/sessions/${encodeURIComponent(collab.activeSessionId)}/messages`, {
             method: 'POST',
@@ -927,14 +1067,214 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
           input.value = '';
         }
       } catch (err) {
-        alert(err.message || String(err));
+        reportErr(err);
       } finally {
         if (submitBtn) submitBtn.disabled = false;
+        syncComposerClear();
       }
     });
 
-    // Enter sends, Shift+Enter inserts newline
+    // Slash command palette helpers
+    // Ranks commands for the typed token: name prefix first, then name substring, then description.
+    function getFilteredCommands(val) {
+      if (!val.startsWith('/') || /\s/.test(val)) return [];
+      const token = val.slice(1).toLowerCase();
+      const all = collab.commands || [];
+      if (!token) return all;
+      const prefix = all.filter(c => c.name.startsWith(token));
+      const inName = all.filter(c => !prefix.includes(c) && c.name.includes(token));
+      const inDesc = all.filter(c => !prefix.includes(c) && !inName.includes(c) && c.description.toLowerCase().includes(token));
+      return [...prefix, ...inName, ...inDesc];
+    }
+
+    // The command being given arguments ("/inspect @cl" -> inspect), or null.
+    function getArgCommand(val) {
+      const m = val.match(/^\/([a-zA-Z][\w-]*)\s/);
+      if (!m) return null;
+      return (collab.commands || []).find(c => c.name === m[1].toLowerCase()) || null;
+    }
+
+    function hideCmdPalette() {
+      const pal = $('collabCmdPalette');
+      if (pal) { pal.hidden = true; pal.dataset.mode = ''; }
+    }
+
+    function isPickMode() {
+      const pal = $('collabCmdPalette');
+      return !!pal && !pal.hidden && pal.dataset.mode === 'pick';
+    }
+
+    function syncComposerClear() {
+      const inp = $('collabComposerInput');
+      const btn = $('collabComposerClear');
+      if (inp && btn) btn.hidden = !inp.value;
+    }
+
+    function applyCmdSelection(cmd) {
+      const inp = $('collabComposerInput');
+      if (!inp || !cmd) return;
+      const needsArgs = /<|\[/.test(cmd.usage);
+      inp.value = needsArgs ? `/${cmd.name} ` : `/${cmd.name}`;
+      syncComposerClear();
+      inp.focus();
+      if (needsArgs) { renderCmdPalette(inp.value); return; }
+      hideCmdPalette();
+      $('collabComposerForm')?.requestSubmit();
+    }
+
+    function highlightMatch(name, token) {
+      const i = token ? name.indexOf(token) : -1;
+      if (i < 0) return esc(name);
+      return `${esc(name.slice(0, i))}<mark>${esc(name.slice(i, i + token.length))}</mark>${esc(name.slice(i + token.length))}`;
+    }
+
+    function renderCmdPalette(val) {
+      const pal = $('collabCmdPalette');
+      if (!pal) return;
+      const agentIds = (getState?.().agents || []).map(a => `@${a.id}`);
+
+      // Typing arguments: show the usage of the chosen command as a hint.
+      const argCmd = getArgCommand(val);
+      if (argCmd) {
+        if (!/<|\[/.test(argCmd.usage)) { hideCmdPalette(); return; }
+        const mentionsAgent = /@agent|codex\|claude/.test(argCmd.usage);
+        pal.innerHTML = `
+          <div class="cmd-hint">
+            <span class="cmd-usage">${esc(argCmd.usage)}</span>
+            <span class="cmd-hint-sub">${esc(argCmd.description)}${mentionsAgent && agentIds.length ? ` · agents: ${esc(agentIds.slice(0, 8).join(' '))}` : ''}</span>
+          </div>
+          <div class="cmd-palette-foot">Enter to run · Esc to close</div>`;
+        pal.dataset.mode = 'hint';
+        pal.hidden = false;
+        return;
+      }
+
+      if (!val.startsWith('/')) { hideCmdPalette(); return; }
+      const token = val.slice(1).toLowerCase();
+      const list = getFilteredCommands(val);
+      if (!list.length) {
+        pal.innerHTML = `<div class="cmd-empty">No command matches <code class="inline-code">${esc(val)}</code>. Try <code class="inline-code">/help</code>.</div>`;
+        pal.dataset.mode = 'empty';
+        pal.hidden = false;
+        return;
+      }
+      collab.cmdActiveIndex = Math.max(0, Math.min(collab.cmdActiveIndex, list.length - 1));
+      pal.innerHTML = list.map((c, idx) => `
+        <button type="button" role="option" id="collabCmdOpt-${esc(c.name)}" aria-selected="${idx === collab.cmdActiveIndex}" class="cmd-item ${idx === collab.cmdActiveIndex ? 'active' : ''}" data-cmd-pick="${esc(c.name)}" data-cmd-index="${idx}">
+          <span class="cmd-usage">/${highlightMatch(c.name, token)}${esc(c.usage.slice(c.name.length + 1))}</span>
+          <span class="cmd-desc">${esc(c.description)}</span>
+        </button>
+      `).join('') + '<div class="cmd-palette-foot">↑↓ to move · Enter or Tab to pick · Esc to close</div>';
+      pal.dataset.mode = 'pick';
+      pal.hidden = false;
+      pal.querySelector('.cmd-item.active')?.scrollIntoView({ block: 'nearest' });
+    }
+
+    // Shows a command's reply when there is no open session to post it into.
+    function showCmdResult(res) {
+      const box = $('collabCmdResult');
+      const message = String(res?.message || `Command /${res?.command || ''} done.`);
+      if (!box) { notify(message.replace(/\*\*/g, '').replace(/`/g, ''), res?.ok ? 'ok' : 'warn'); return; }
+      box.classList.toggle('is-error', res?.ok === false);
+      box.innerHTML = `
+        <div class="cmd-result-head">
+          <span class="cmd-result-title">/${esc(res?.command || 'command')}${res?.ok === false ? ' · failed' : ''}</span>
+          <button type="button" class="cmd-result-close" data-cmd-result-close aria-label="Dismiss">&times;</button>
+        </div>
+        <div class="cmd-result-body">${formatRichText(message)}</div>`;
+      box.hidden = false;
+    }
+
+    function hideCmdResult() {
+      const box = $('collabCmdResult');
+      if (box) { box.hidden = true; box.innerHTML = ''; }
+    }
+
+    function clearComposer() {
+      const inp = $('collabComposerInput');
+      if (!inp) return;
+      inp.value = '';
+      hideCmdPalette();
+      syncComposerClear();
+      inp.focus();
+    }
+
+    $('collabComposerClear')?.addEventListener('click', clearComposer);
+    $('collabCmdResult')?.addEventListener('click', (e) => {
+      if (e.target.closest('[data-cmd-result-close]')) hideCmdResult();
+    });
+
+    $('collabCmdBtn')?.addEventListener('click', () => {
+      const inp = $('collabComposerInput');
+      const pal = $('collabCmdPalette');
+      if (!inp || !pal) return;
+      if (!pal.hidden) { hideCmdPalette(); return; }
+      if (!inp.value.startsWith('/')) inp.value = '/';
+      collab.cmdActiveIndex = 0;
+      renderCmdPalette(inp.value);
+      inp.focus();
+    });
+
+    $('collabCmdPalette')?.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-cmd-pick]');
+      if (!btn) return;
+      const cmd = (collab.commands || []).find(c => c.name === btn.dataset.cmdPick);
+      applyCmdSelection(cmd);
+    });
+
+    $('collabCmdPalette')?.addEventListener('mouseover', (e) => {
+      const btn = e.target.closest('[data-cmd-index]');
+      if (!btn) return;
+      const idx = Number(btn.dataset.cmdIndex);
+      if (idx === collab.cmdActiveIndex) return;
+      collab.cmdActiveIndex = idx;
+      $('collabCmdPalette').querySelectorAll('.cmd-item').forEach((el, i) => {
+        el.classList.toggle('active', i === idx);
+        el.setAttribute('aria-selected', String(i === idx));
+      });
+    });
+
+    $('collabComposerInput')?.addEventListener('input', (e) => {
+      collab.cmdActiveIndex = 0;
+      renderCmdPalette(e.target.value);
+      syncComposerClear();
+    });
+
+    // Enter sends (or picks command when palette is open), Shift+Enter inserts newline
     $('collabComposerInput')?.addEventListener('keydown', (e) => {
+      const pal = $('collabCmdPalette');
+      if (pal && !pal.hidden && !isPickMode() && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        hideCmdPalette();
+        return;
+      }
+      if (isPickMode()) {
+        const list = getFilteredCommands(e.target.value);
+        if (e.key === 'ArrowDown') {
+          e.preventDefault();
+          collab.cmdActiveIndex = (collab.cmdActiveIndex + 1) % Math.max(1, list.length);
+          renderCmdPalette(e.target.value);
+          return;
+        }
+        if (e.key === 'ArrowUp') {
+          e.preventDefault();
+          collab.cmdActiveIndex = (collab.cmdActiveIndex - 1 + Math.max(1, list.length)) % Math.max(1, list.length);
+          renderCmdPalette(e.target.value);
+          return;
+        }
+        if (e.key === 'Tab' || (e.key === 'Enter' && !e.shiftKey)) {
+          e.preventDefault();
+          applyCmdSelection(list[collab.cmdActiveIndex]);
+          return;
+        }
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          e.stopPropagation(); // close the palette, not the whole chat
+          hideCmdPalette();
+          return;
+        }
+      }
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         $('collabComposerForm')?.requestSubmit();
@@ -955,7 +1295,10 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
       const stopAg = e.target.closest('[data-collab-stop-agent]');
       if (stopAg) {
         e.stopPropagation();
-        await api(`/api/agents/${encodeURIComponent(stopAg.dataset.collabStopAgent)}/stop`, { method: 'POST', body: '{}' });
+        try {
+          await api(`/api/agents/${encodeURIComponent(stopAg.dataset.collabStopAgent)}/stop`, { method: 'POST', body: '{}' });
+          notify(`Stopped ${stopAg.dataset.collabStopAgent}.`, 'warn');
+        } catch (err) { reportErr(err); }
         return;
       }
 
@@ -1022,6 +1365,7 @@ export function createCollabController({ api, getState, onGlobalRefresh, onIndic
     state: collab,
     init() {
       bindEvents();
+      api('/api/commands').then(list => { if (Array.isArray(list)) collab.commands = list; }).catch(() => {});
     },
     setOpen,
     emitIndicators,

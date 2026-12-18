@@ -4,6 +4,7 @@ import { createDefaultSettings } from '../core/config.js';
 import { AgentRegistry } from '../core/registry.js';
 import { Orchestrator } from '../core/orchestrator.js';
 import { createServer, T3_VERSION } from './index.js';
+import { ContextArchiveStore, createContextArchiveServer } from './archive_port.js';
 import { isLoopbackHost } from './security.js';
 import path from 'node:path';
 import fs from 'node:fs';
@@ -27,8 +28,40 @@ const pruned = store.pruneRunLogs(settings.logRetentionDays);
 const registry = new AgentRegistry(store);
 registry.ensureOriginalAgents();
 
-const orchestrator = new Orchestrator({ store, registry, settings });
+// Dedicated Context Archive Port (default port+1, e.g. 7434) for 100k-token context rollover
+const archiveDbPath = path.resolve(settings.archiveDbPath || './data/t3-context-archive.db');
+const archiveStore = new ContextArchiveStore(archiveDbPath);
+const archiveHost = settings.host;
+const archiveHostLabel = archiveHost.includes(':') ? `[${archiveHost}]` : archiveHost;
+const archiveBaseUrl = `http://${archiveHostLabel}:${settings.archivePort}`;
+const archiveServer = createContextArchiveServer({
+  archiveStore,
+  host: archiveHost,
+  authToken: settings.authToken,
+  allowedHosts: settings.allowedHosts,
+});
+
+const orchestrator = new Orchestrator({ store, registry, settings, archiveStore, archiveBaseUrl });
 const server = createServer({ store, registry, orchestrator, settings });
+
+archiveServer.listen(settings.archivePort, archiveHost, () => {
+  console.log(`[T3] Context Archive Port running at ${archiveBaseUrl} (auto-rollover at ${settings.contextTokenLimit.toLocaleString()} tokens)`);
+});
+archiveServer.on('error', (err) => {
+  console.warn(`[T3] Context Archive Port (${settings.archivePort}) warning: ${err.message} — using direct archive DB fallback.`);
+});
+
+server.on('error', (err) => {
+  if (err.code === 'EADDRINUSE') {
+    console.error(`[T3] Port ${settings.port} on ${settings.host} is already in use. Stop the other T3 process or set T3_PORT=<other_port>.`);
+  } else {
+    console.error(`[T3] Server error: ${err.message}`);
+  }
+  try { archiveServer.shutdown(); } catch {}
+  try { archiveStore.close(); } catch {}
+  try { db.close(); } catch {}
+  process.exit(1);
+});
 
 server.listen(settings.port, settings.host, () => {
   const base = `http://${settings.host.includes(':') ? `[${settings.host}]` : settings.host}:${settings.port}`;
@@ -52,6 +85,8 @@ async function shutdown(signal) {
   const force = setTimeout(() => process.exit(1), 5000);
   force.unref();
   try { await server.shutdown(`Server ${signal}`); } catch {}
+  try { await archiveServer.shutdown(); } catch {}
+  try { archiveStore.close(); } catch {}
   try { db.close(); } catch {}
   process.exit(0);
 }

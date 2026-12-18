@@ -3,24 +3,35 @@ import { emit } from './events.js';
 import { sanitizeForMemory, shouldRequireApproval, evaluateObjectiveSafety } from './policy.js';
 import { short } from './utils.js';
 import { WorkspaceGuard, snapshotDirectory } from './workspace_guard.js';
-import { parseAgentDirectives, buildCollaborationPrompt, resolveTargetMention } from './agent_communicator.js';
+import { parseAgentDirectives, buildCollaborationPrompt, resolveTargetMention, cleanAgentReply, CONCISE_REPLY_RULE } from './agent_communicator.js';
+import { CONTROL_COMMANDS, parseControlCommand, executeControlCommand } from './commands.js';
+import {
+  DEFAULT_CONTEXT_TOKEN_LIMIT,
+  estimateMessagesTokens,
+  buildContinuitySummary,
+  importToArchivePort,
+  fetchArchivedContinuity,
+} from './context_manager.js';
 
 const MAX_FOLLOWUPS_PER_SESSION = 6;
 const FINISHED_STATUSES = new Set(['completed', 'failed', 'cancelled']);
 const FAILED_STEP_STATUSES = new Set(['failed', 'cancelled', 'skipped']);
 
 export class Orchestrator {
-  constructor({ store, registry, settings, workspaceGuard }) {
+  constructor({ store, registry, settings, workspaceGuard, archiveStore = null, archiveBaseUrl = null }) {
     this.store = store;
     this.registry = registry;
     this.settings = settings;
     this.workspaceGuard = workspaceGuard || new WorkspaceGuard();
+    this.archiveStore = archiveStore;
+    this.archiveBaseUrl = archiveBaseUrl;
 
     this.activeRuns = new Map(); // runId -> { controller, agentId, taskId, sessionId, child }
     this.sessionControllers = new Map(); // sessionId -> { controller, paused, pauseWaiters: [], redirects: [], followUpCount: 0, runningPromise }
     this._activeSlots = 0;
     this._slotQueue = [];
     this._agentRunCounts = new Map(); // agentId -> concurrent runs (an agent can answer a question while working)
+    this._compactingSessions = new Set();
   }
 
   /** Stop every in-flight run and session (server shutdown). */
@@ -41,12 +52,15 @@ export class Orchestrator {
     emit('agent:update', this.store.getAgent(agentId));
   }
 
-  _agentRunFinished(agentId, { offline = false } = {}) {
+  _agentRunFinished(agentId, { offline = false, authStatus = undefined } = {}) {
     const left = Math.max(0, (this._agentRunCounts.get(agentId) || 1) - 1);
     if (left) this._agentRunCounts.set(agentId, left); else this._agentRunCounts.delete(agentId);
     if (!this.store.getAgent(agentId)) return; // clone removed meanwhile
-    if (offline) this.store.updateAgentStatus(agentId, 'offline', { last_seen_at: now(), current_task: null, progress: 0 });
-    else if (!left) this.store.updateAgentStatus(agentId, 'idle', { last_seen_at: now(), current_task: null, progress: 0 });
+    const patch = { last_seen_at: now(), current_task: null, progress: 0 };
+    if (authStatus) patch.auth_status = authStatus;
+    if (offline) this.store.updateAgentStatus(agentId, 'offline', patch);
+    else if (!left) this.store.updateAgentStatus(agentId, 'idle', patch);
+    else if (authStatus) this.store.updateAgentStatus(agentId, 'busy', { auth_status: authStatus, last_seen_at: now() });
     emit('agent:update', this.store.getAgent(agentId));
   }
 
@@ -80,9 +94,163 @@ export class Orchestrator {
     return msg;
   }
 
+  getSessionContextUsage(sessionId) {
+    const limit = Math.max(1000, Number(this.getSettings().contextTokenLimit || DEFAULT_CONTEXT_TOKEN_LIMIT));
+    const msgs = sessionId ? this.store.listCollabMessages({ session_id: sessionId, limit: 5000 }) : [];
+    const tokens = estimateMessagesTokens(msgs);
+    return {
+      sessionId,
+      tokens,
+      limit,
+      percent: Math.min(100, Math.round((tokens / limit) * 100)),
+      messageCount: msgs.length,
+      needsCompaction: tokens >= limit,
+      archiveBaseUrl: this.archiveBaseUrl || null,
+    };
+  }
+
+  async listSessionArchives(sessionId) {
+    return await fetchArchivedContinuity({
+      archiveBaseUrl: this.archiveBaseUrl,
+      authToken: this.settings?.authToken || '',
+      archiveStore: this.archiveStore,
+      sessionId,
+      limit: 20,
+    });
+  }
+
+  /**
+   * When a session's context reaches `contextTokenLimit` (default 100k tokens) — or when forced —
+   * export/import the full raw conversation to the dedicated Context Archive Port, persist a
+   * distilled Continuity Brief into Shared Brain, clear the bloated live messages, and seed the
+   * fresh live session with the Continuity Brief so agents remember everything previously requested.
+   */
+  async compactSessionContext(sessionId, { reason = 'token_limit_100k', force = false } = {}) {
+    if (!sessionId || this._compactingSessions.has(sessionId)) {
+      return { compacted: false, reason: 'busy_or_missing' };
+    }
+    const session = this.store.getSession(sessionId);
+    if (!session) return { compacted: false, reason: 'session_not_found' };
+
+    const limit = Math.max(1000, Number(this.getSettings().contextTokenLimit || DEFAULT_CONTEXT_TOKEN_LIMIT));
+    const messages = this.store.listCollabMessages({ session_id: sessionId, limit: 5000 });
+    const tokens = estimateMessagesTokens(messages);
+
+    if (!force && tokens < limit) {
+      return { compacted: false, tokens, limit };
+    }
+    if (!messages.length) {
+      return { compacted: false, tokens: 0, limit, reason: 'empty' };
+    }
+
+    this._compactingSessions.add(sessionId);
+    try {
+      const prelimSummary = buildContinuitySummary({ session, messages });
+      const imported = await importToArchivePort({
+        archiveBaseUrl: this.archiveBaseUrl,
+        authToken: this.settings?.authToken || '',
+        archiveStore: this.archiveStore,
+        payload: {
+          session_id: sessionId,
+          task_id: session.task_id ?? null,
+          objective: session.objective,
+          workspace: session.workspace,
+          reason,
+          token_count: tokens,
+          message_count: messages.length,
+          continuity_summary: prelimSummary,
+          messages,
+        },
+      });
+
+      const finalSummary = buildContinuitySummary({
+        session,
+        messages,
+        archiveId: imported.id || null,
+        archiveUrl: imported.archiveUrl || null,
+      });
+
+      // Persist distilled Continuity Brief into Shared Second Brain so all agents recall it
+      let memoryId = null;
+      try {
+        const mem = this.store.createMemory({
+          title: `Continuity Rollover (${imported.id || sessionId.slice(0, 12)}): ${short(session.objective, 64)}`,
+          category: 'important_conversations',
+          content: finalSummary,
+          tags: ['context-rollover', 'continuity', sessionId],
+          project: session.workspace || null,
+          source_type: 'system',
+          source_id: 't3',
+          confidence: 0.95,
+        });
+        memoryId = mem?.id || null;
+        if (memoryId) emit('memory:created', { memory: mem });
+      } catch {}
+
+      // Clear bloated messages from live session and insert fresh Continuity Brief
+      const clearedCount = this.store.clearCollabMessages(sessionId);
+      const rolloverMsg = this.store.createCollabMessage({
+        session_id: sessionId,
+        task_id: session.task_id ?? null,
+        channel: 'team',
+        from_agent_id: 't3',
+        to_agent_id: null,
+        kind: 'system',
+        content: `Context reached ${tokens.toLocaleString()} tokens (limit ${limit.toLocaleString()}). Cleared ${clearedCount} message(s) and imported full history to Archive Port${imported.archiveUrl ? ` (${imported.archiveUrl})` : ''}.\n\n${finalSummary}`,
+        metadata: {
+          contextRollover: true,
+          archiveId: imported.id || null,
+          archiveUrl: imported.archiveUrl || null,
+          clearedTokens: tokens,
+          clearedMessages: clearedCount,
+          memoryId,
+        },
+      });
+
+      const remaining = this.getSessionContextUsage(sessionId);
+      this.audit('t3', 'context.compacted', 'session', sessionId, {
+        clearedTokens: tokens,
+        clearedMessages: clearedCount,
+        remainingTokens: remaining.tokens,
+        archiveId: imported.id || null,
+        archiveUrl: imported.archiveUrl || null,
+      });
+      emit('context:compacted', {
+        sessionId,
+        archiveId: imported.id || null,
+        archiveUrl: imported.archiveUrl || null,
+        clearedTokens: tokens,
+        clearedMessages: clearedCount,
+        remainingTokens: remaining.tokens,
+        limit,
+        rolloverMessage: rolloverMsg,
+      });
+      return {
+        compacted: true,
+        archiveId: imported.id || null,
+        archiveUrl: imported.archiveUrl || null,
+        clearedTokens: tokens,
+        clearedMessages: clearedCount,
+        remainingTokens: remaining.tokens,
+        limit,
+        memoryId,
+        summary: finalSummary,
+      };
+    } finally {
+      this._compactingSessions.delete(sessionId);
+    }
+  }
+
   postCollabMessage(data) {
     const msg = this.store.createCollabMessage(data);
     emit('collab:message', msg);
+    // Automatically archive & clear live context when a session reaches the 100k token limit
+    if (data.session_id && !data.metadata?.contextRollover && !this._compactingSessions.has(data.session_id)) {
+      const usage = this.getSessionContextUsage(data.session_id);
+      if (usage.needsCompaction) {
+        this.compactSessionContext(data.session_id, { reason: 'token_limit_auto' }).catch(() => {});
+      }
+    }
     // Also mirror key team messages into legacy messages bus for full backward compatibility
     if (data.mirrorToBus !== false) {
       try {
@@ -870,11 +1038,53 @@ export class Orchestrator {
     return { ok: true, sessionId, targetAgentId, redirects: ctrl.redirects };
   }
 
+  listControlCommands() {
+    return CONTROL_COMMANDS;
+  }
+
+  async runControlCommand(rawText, { sessionId = null, channel = 'team', postToChat = true } = {}) {
+    const res = await executeControlCommand(this, rawText, { sessionId });
+    if (!res.handled) return res;
+
+    if (res.data?.clone) emit('agent:update', res.data.clone);
+    if (res.data?.agent) emit('agent:update', res.data.agent);
+    if (Array.isArray(res.data?.clones)) {
+      for (const c of res.data.clones) if (c) emit('agent:update', c);
+    }
+    if (Array.isArray(res.data?.results)) {
+      for (const r of res.data.results) {
+        if (r?.agent) emit('agent:update', r.agent);
+      }
+    }
+    if (res.data?.memory) emit('memory:created', { memory: res.data.memory });
+
+    if (sessionId && postToChat && !['compact', 'clear'].includes(res.command)) {
+      const session = this.store.getSession(sessionId);
+      this.postCollabMessage({
+        session_id: sessionId,
+        task_id: session?.task_id ?? null,
+        channel,
+        from_agent_id: 't3',
+        to_agent_id: 'user',
+        kind: 'control',
+        content: res.message,
+        metadata: { command: res.command, ok: res.ok },
+      });
+    }
+    return res;
+  }
+
   async sendChatMessage(sessionId, { channel = 'team', toAgentId = null, content }) {
     const session = this.store.getSession(sessionId);
     if (!session) throw new Error('Session not found');
     const text = String(content || '').trim();
     if (!text) throw new Error('Message content is required');
+
+    // Intercept slash control commands (/pause, /stop, /compact, /status, /clone, /test, /help, etc.)
+    if (parseControlCommand(text)) {
+      const cmdRes = await this.runControlCommand(text, { sessionId, channel, postToChat: true });
+      return { command: cmdRes.command, ok: cmdRes.ok, message: cmdRes.message, data: cmdRes.data };
+    }
 
     const allAgents = this.registry.list();
     const mention = resolveTargetMention(text, allAgents);
@@ -1248,6 +1458,21 @@ export class Orchestrator {
       return o ? { label: id, agentId: o.agentId, agentName: o.agentName, ok: o.ok, output: o.output, error: o.error } : null;
     }).filter(Boolean);
 
+    if (sessionId) {
+      await this.compactSessionContext(sessionId, { reason: 'pre_run_token_limit' }).catch(() => {});
+    }
+    const archivedContext = sessionId
+      ? await fetchArchivedContinuity({
+          archiveBaseUrl: this.archiveBaseUrl,
+          authToken: this.settings?.authToken || '',
+          archiveStore: this.archiveStore,
+          sessionId,
+          limit: 3,
+        }).catch(() => [])
+      : [];
+
+    const agentSkillsText = this.registry.skillManager?.formatForPrompt(agent.parent_id || agent.id) || '';
+
     const prompt = sessionId
       ? buildCollaborationPrompt({
           agent,
@@ -1257,13 +1482,15 @@ export class Orchestrator {
           stepPrompt: step.prompt,
           teamRoster,
           sharedMemories,
+          archivedContext,
+          agentSkillsText,
           recentMessages,
           dependencyOutputs: depOutputs,
           humanRedirects: ctrl?.redirects || [],
           workspace: isolation.cwd,
           isolated: isolation.isolated,
         })
-      : this._legacyPrompt(step, outputs);
+      : this._legacyPrompt(step, outputs, agentSkillsText);
 
     const assignText = `Assigned [${step.phase || step.kind}] "${step.title || step.kind}" to @${agent.id}${isolation.isolated ? ' (isolated worktree)' : ''}.`;
     if (sessionId) {
@@ -1415,17 +1642,18 @@ export class Orchestrator {
         progress: 100,
         finished_at: now(),
       });
-      finishAgentRun({ offline: result.status === 'missing' });
+      finishAgentRun({ offline: result.status === 'missing', authStatus: result.ok ? 'authenticated' : undefined });
       emit('run:completed', { run: updatedRun, sessionId, taskId: task.id, agentId: agent.id, stepId: step.id, changes: persistedChanges });
 
       const outText = result.output || result.stdout || '';
+      const cleanOut = cleanAgentReply(outText);
       const directives = parseAgentDirectives(outText);
       const responseKind = opts.responseKind || (step.kind === 'review' || step.kind === 'test' ? 'review' : 'output');
       const responseChannel = opts.responseChannel || 'team';
 
       const msgBody = result.ok
-        ? (outText ? short(outText, 3000) : `Completed [${step.phase || step.kind}] with exit code 0.`)
-        : `[${result.status || 'failed'}] ${result.error || 'Unknown error'}`;
+        ? (cleanOut ? short(cleanOut, 1400) : `Completed [${step.phase || step.kind}] (exit 0).`)
+        : `[${result.status || 'failed'}] ${short(cleanAgentReply(result.error || 'Unknown error'), 800)}`;
 
       if (sessionId) {
         this.postCollabMessage({
@@ -1685,16 +1913,16 @@ export class Orchestrator {
     }
   }
 
-  _legacyPrompt(step, outputs) {
+  _legacyPrompt(step, outputs, agentSkillsText = '') {
     let prompt = step.prompt;
     if (step.dependsOn?.length) {
       const depText = step.dependsOn.map(id => {
         const o = outputs.get(id);
-        return `--- Dependency ${id} (${o?.agentName || o?.agentId || 'unknown'}) ---\n${short(o?.output || o?.error || '(no output)', 6000)}`;
+        return `--- Dependency ${id} (${o?.agentName || o?.agentId || 'unknown'}) ---\n${short(cleanAgentReply(o?.output || o?.error || '(no output)'), 2000)}`;
       }).join('\n\n');
       prompt += `\n\nPrevious outputs:\n${depText}`;
     }
-    return prompt;
+    return `${prompt}${agentSkillsText ? `\n\n${agentSkillsText}` : ''}\n\n${CONCISE_REPLY_RULE}`;
   }
 
   _consolidate(task, steps, outputs, conflicts = []) {

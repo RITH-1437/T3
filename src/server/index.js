@@ -75,6 +75,7 @@ function sanitizeSettingsPatch(body) {
   if (body.maxClonesPerAgent !== undefined) out.maxClonesPerAgent = clampInt(body.maxClonesPerAgent, 0, 20, 'maxClonesPerAgent');
   if (body.maxParallelTasks !== undefined) out.maxParallelTasks = clampInt(body.maxParallelTasks, 1, 16, 'maxParallelTasks');
   if (body.taskTimeoutMs !== undefined) out.taskTimeoutMs = clampInt(body.taskTimeoutMs, 10_000, 7_200_000, 'taskTimeoutMs');
+  if (body.contextTokenLimit !== undefined) out.contextTokenLimit = clampInt(body.contextTokenLimit, 1_000, 2_000_000, 'contextTokenLimit');
   if (body.logLevel !== undefined) {
     const lvl = String(body.logLevel);
     if (!['debug', 'info', 'warn', 'error'].includes(lvl)) throw new HttpError(400, 'logLevel must be debug|info|warn|error');
@@ -236,6 +237,14 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         const id = decodeURIComponent(agentStopMatch[1]);
         return json(res, 200, orchestrator.stopAgentRun(id));
       }
+      const agentTestMatch = pathname.match(/^\/api\/agents\/([^/]+)\/test$/);
+      if (agentTestMatch && method === 'POST') {
+        const id = decodeURIComponent(agentTestMatch[1]);
+        const result = await registry.testAgent(id, { cwd: orchestrator.getSettings().workspaceRoot });
+        orchestrator.audit('user', 'agent.tested', 'agent', id, { ok: result.test.ok, authStatus: result.test.authStatus, latencyMs: result.test.latencyMs });
+        bus.emit('event', { event: 'agent:update', payload: result.agent, ts: new Date().toISOString() });
+        return json(res, 200, result);
+      }
       const agentMatch = pathname.match(/^\/api\/agents\/([^/]+)$/);
       if (agentMatch && method === 'GET') {
         const agent = registry.get(decodeURIComponent(agentMatch[1]));
@@ -278,6 +287,52 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         orchestrator.audit('user', 'clone.removed', 'agent', id, {});
         bus.emit('event', { event: 'agent:update', payload: { id, removed: true }, ts: new Date().toISOString() });
         return json(res, 200, result);
+      }
+
+      // Skills (assigned across main agents: codex, claude, agy)
+      if (method === 'GET' && pathname === '/api/skills') {
+        const agentId = url.searchParams.get('agent') || null;
+        return json(res, 200, agentId ? registry.skillManager.forAgent(agentId) : registry.skillManager.list());
+      }
+      if (method === 'POST' && pathname === '/api/skills') {
+        const body = await readBody(req);
+        const saved = registry.skillManager.save(body);
+        orchestrator.audit('user', 'skill.created', 'skill', saved.id, { agents: saved.agents });
+        bus.emit('event', { event: 'agent:update', payload: { skillsUpdated: true }, ts: new Date().toISOString() });
+        return json(res, 201, saved);
+      }
+      const skillMatch = pathname.match(/^\/api\/skills\/([^/]+)$/);
+      if (skillMatch && method === 'PUT') {
+        const id = decodeURIComponent(skillMatch[1]);
+        const body = await readBody(req);
+        const saved = registry.skillManager.save({ ...body, id });
+        orchestrator.audit('user', 'skill.updated', 'skill', saved.id, { agents: saved.agents });
+        bus.emit('event', { event: 'agent:update', payload: { skillsUpdated: true }, ts: new Date().toISOString() });
+        return json(res, 200, saved);
+      }
+      if (skillMatch && method === 'DELETE') {
+        const id = decodeURIComponent(skillMatch[1]);
+        const removed = registry.skillManager.remove(id);
+        orchestrator.audit('user', 'skill.deleted', 'skill', id, {});
+        bus.emit('event', { event: 'agent:update', payload: { skillsUpdated: true }, ts: new Date().toISOString() });
+        return json(res, 200, removed);
+      }
+
+      // Control Commands
+      if (method === 'GET' && pathname === '/api/commands') {
+        return json(res, 200, orchestrator.listControlCommands());
+      }
+      if (method === 'POST' && pathname === '/api/commands') {
+        const body = await readBody(req);
+        const raw = String(body.command || body.content || '').trim();
+        if (!raw) throw new HttpError(400, 'command is required');
+        const result = await orchestrator.runControlCommand(raw, {
+          sessionId: body.sessionId || null,
+          channel: body.channel || 'team',
+          postToChat: body.postToChat !== false,
+        });
+        if (!result.handled) throw new HttpError(400, 'Not a valid slash command (must start with /)');
+        return json(res, result.ok ? 200 : 400, result);
       }
 
       // Collaboration Sessions (Live Multi-Agent Chat)
@@ -338,6 +393,22 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         const sessionId = decodeURIComponent(sessChangesMatch[1]);
         return json(res, 200, store.listWorkspaceChanges({ session_id: sessionId, limit: 300 }));
       }
+      const sessCompactMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/compact$/);
+      if (sessCompactMatch && method === 'POST') {
+        const sessionId = decodeURIComponent(sessCompactMatch[1]);
+        const body = await readBody(req);
+        const result = await orchestrator.compactSessionContext(sessionId, {
+          reason: body.reason || 'manual_compact',
+          force: body.force !== false,
+        });
+        return json(res, 200, result);
+      }
+      const sessArchivesMatch = pathname.match(/^\/api\/sessions\/([^/]+)\/archives$/);
+      if (sessArchivesMatch && method === 'GET') {
+        const sessionId = decodeURIComponent(sessArchivesMatch[1]);
+        const list = await orchestrator.listSessionArchives(sessionId);
+        return json(res, 200, list);
+      }
       const sessMatch = pathname.match(/^\/api\/sessions\/([^/]+)$/);
       if (sessMatch && method === 'GET') {
         const sessionId = decodeURIComponent(sessMatch[1]);
@@ -349,7 +420,8 @@ export function createServer({ store, registry, orchestrator, settings = {} }) {
         const logs = store.listRunLogs({ session_id: sessionId, limit: 1200 });
         const changes = store.listWorkspaceChanges({ session_id: sessionId, limit: 300 });
         const memories = (session.memory_ids || []).map(id => store.getMemory(id)).filter(Boolean);
-        return json(res, 200, { ...session, task, runs, messages, logs, changes, memories });
+        const contextUsage = orchestrator.getSessionContextUsage(sessionId);
+        return json(res, 200, { ...session, task, runs, messages, logs, changes, memories, contextUsage });
       }
 
       // Safe workspace file preview endpoint

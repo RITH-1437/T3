@@ -2,10 +2,12 @@ import { CodexAdapter } from '../adapters/codex.js';
 import { ClaudeAdapter } from '../adapters/claude.js';
 import { AgyAdapter } from '../adapters/agy.js';
 import { AGENT_DEFINITIONS } from './config.js';
+import { SkillManager } from './skills.js';
 
 export class AgentRegistry {
-  constructor(store) {
+  constructor(store, { skillManager } = {}) {
     this.store = store;
+    this.skillManager = skillManager || new SkillManager();
     this.adapters = new Map([
       ['codex', new CodexAdapter(AGENT_DEFINITIONS.find(a => a.id === 'codex'))],
       ['claude', new ClaudeAdapter(AGENT_DEFINITIONS.find(a => a.id === 'claude'))],
@@ -29,6 +31,7 @@ export class AgentRegistry {
       const existing = this.store.getAgent(def.id);
       const adapter = this.adapters.get(def.id);
       const detection = adapter.detect({ force: true });
+      const keepAuth = existing?.auth_status && existing.auth_status !== 'unknown' && detection.installed;
       this.store.upsertAgent({
         id: def.id,
         name: def.name,
@@ -42,7 +45,7 @@ export class AgentRegistry {
         config: { ...(existing?.config || {}), color: def.color, detectedPath: detection.path, version: detection.version, helpPreview: detection.helpPreview },
         clone_index: null,
         last_seen_at: new Date().toISOString(),
-        auth_status: detection.authStatus,
+        auth_status: keepAuth ? existing.auth_status : detection.authStatus,
       });
     }
     return this.list();
@@ -54,8 +57,9 @@ export class AgentRegistry {
       const detection = adapter.detect({ force: true });
       const existing = this.store.getAgent(def.id);
       if (!existing) continue;
+      const keepAuth = existing.auth_status && existing.auth_status !== 'unknown' && detection.installed;
       this.store.updateAgentStatus(def.id, detection.installed ? (existing.status === 'busy' ? 'busy' : 'idle') : 'offline', {
-        auth_status: detection.authStatus,
+        auth_status: keepAuth ? existing.auth_status : detection.authStatus,
         last_seen_at: new Date().toISOString(),
         config: { ...(existing.config || {}), detectedPath: detection.path, version: detection.version, helpPreview: detection.helpPreview },
       });
@@ -63,8 +67,36 @@ export class AgentRegistry {
     return this.list();
   }
 
-  list() { return this.store.listAgents(); }
-  get(id) { return this.store.getAgent(id); }
+  async testAgent(agentId, options = {}) {
+    const agent = this.store.getAgent(agentId);
+    if (!agent) throw new Error(`Agent not found: ${agentId}`);
+    const adapter = this.adapterFor(agentId);
+    if (!adapter) throw new Error(`No adapter for agent: ${agentId}`);
+    const result = await adapter.testConnection({
+      cwd: options.cwd,
+      model: agent.model || undefined,
+      timeoutMs: options.timeoutMs ?? 45_000,
+    });
+    const nextStatus = result.status === 'missing'
+      ? 'offline'
+      : (agent.status === 'busy' ? 'busy' : 'idle');
+    this.store.updateAgentStatus(agent.id, nextStatus, {
+      auth_status: result.authStatus,
+      last_seen_at: new Date().toISOString(),
+      config: { ...(agent.config || {}), lastTest: result },
+    });
+    return { agent: this.store.getAgent(agent.id), test: result };
+  }
+
+  _attachSkills(agent) {
+    if (!agent) return null;
+    const baseId = agent.parent_id || agent.id;
+    const skills = this.skillManager.forAgent(baseId).map(s => ({ id: s.id, name: s.name, description: s.description }));
+    return { ...agent, skills };
+  }
+
+  list() { return this.store.listAgents().map(a => this._attachSkills(a)); }
+  get(id) { return this._attachSkills(this.store.getAgent(id)); }
 
   createClone(parentId, options = {}) {
     const parent = this.store.getAgent(parentId);

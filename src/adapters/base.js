@@ -74,6 +74,39 @@ export class BaseCLIAdapter {
     return 'unknown';
   }
 
+  /** Run a minimal read-only ping against the real CLI to verify end-to-end execution and auth. */
+  async testConnection(options = {}) {
+    const started = Date.now();
+    const res = await this.runPrompt('Reply with only the single word: OK', {
+      cwd: options.cwd || process.cwd(),
+      model: options.model || undefined,
+      permission: 'read',
+      timeoutMs: options.timeoutMs ?? 45_000,
+    });
+    const latencyMs = Date.now() - started;
+    const combined = `${res.error || ''}\n${res.stderr || ''}\n${res.output || ''}`.toLowerCase();
+    let authStatus = 'unknown';
+    if (res.ok) {
+      authStatus = 'authenticated';
+    } else if (res.status === 'missing') {
+      authStatus = 'missing';
+    } else if (/unauthori[sz]ed|not logged in|please login|sign in|api[_\s-]?key|401|403|authentication|credentials/i.test(combined)) {
+      authStatus = 'unauthenticated';
+    } else {
+      authStatus = 'error';
+    }
+    return {
+      ok: res.ok,
+      status: res.status,
+      authStatus,
+      latencyMs,
+      output: short(res.output || '', 300),
+      error: res.error ? short(res.error, 400) : null,
+      exitCode: res.exitCode ?? null,
+      testedAt: new Date().toISOString(),
+    };
+  }
+
   capabilities() { return this.definition.capabilities || []; }
 
   buildRunArgs(prompt, options = {}) {
@@ -132,7 +165,7 @@ export class BaseCLIAdapter {
 
       const child = spawn(inv.cmd, inv.args, {
         cwd,
-        env: { ...process.env, ...(options.env || {}) },
+        env: { ...process.env, NO_COLOR: '1', FORCE_COLOR: '0', ...(options.env || {}) },
         shell: inv.shell,
         windowsHide: true,
         detached: process.platform !== 'win32',

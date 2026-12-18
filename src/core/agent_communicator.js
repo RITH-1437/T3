@@ -1,5 +1,29 @@
 import { short } from './utils.js';
 
+export const CONCISE_REPLY_RULE = [
+  'Response Style (strict — minimize output tokens):',
+  '- Be direct, clear, and brief (target <= 120 words unless code/diffs are strictly required).',
+  '- Use crisp bullet points. No greetings, no repeating the prompt, no filler or redundant recaps.',
+  '- State only concrete answers, changes made, exact file paths, or verification results.',
+].join('\n');
+
+/** Strip ANSI noise, excessive blank lines, and empty filler openers from real CLI agent output. */
+export function cleanAgentReply(text) {
+  if (!text) return '';
+  let s = String(text)
+    // Strip ANSI escape sequences if any CLI ignored NO_COLOR
+    .replace(/\x1B\[[0-?]*[ -/]*[@-~]/g, '')
+    .replace(/\r\n/g, '\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  // Drop purely conversational filler opener lines when real content follows
+  const lines = s.split('\n');
+  if (lines.length > 1 && /^(sure[!.,]?|certainly[!.,]?|of course[!.,]?|great question[!.,]?|happy to help[!.,]?|here(?:'s| is) (?:the|a|your) (?:summary|answer|response|result)[:!]?)$/i.test(lines[0].trim())) {
+    s = lines.slice(1).join('\n').trim();
+  }
+  return s;
+}
+
 /**
  * Parse lightweight collaboration directives from real CLI agent output.
  * Supported tags (case-insensitive, one per line):
@@ -70,6 +94,23 @@ export function resolveTargetMention(text, agents = []) {
 /**
  * Build a rich prompt for a CLI agent participating in a T3 Live Multi-Agent Collaboration Session.
  */
+/**
+ * Tell a shadow clone who it is, so it works its own slice instead of redoing siblings' work
+ * or handing the task back to its (busy) parent.
+ */
+export function cloneIdentityText(agent, teamRoster = []) {
+  const parent = agent.parent_id;
+  const siblings = teamRoster
+    .filter(a => a.id !== agent.id && (a.id === parent || a.parent_id === parent))
+    .map(a => `@${a.id}`);
+  return [
+    `You are a shadow clone of @${parent}: same CLI, skills and Shared Second Brain, but an independent worker.`,
+    '- Do only the step assigned to you below; do not redo work assigned to other agents.',
+    siblings.length ? `- Your parent and sibling clones on this team: ${siblings.join(', ')}. Coordinate with them instead of duplicating their work.` : null,
+    `- Do not delegate your step back to @${parent}; if you are blocked, say exactly what is missing.`,
+  ].filter(Boolean).join('\n');
+}
+
 export function buildCollaborationPrompt({
   agent,
   objective,
@@ -78,6 +119,8 @@ export function buildCollaborationPrompt({
   stepPrompt,
   teamRoster = [],
   sharedMemories = [],
+  archivedContext = [],
+  agentSkillsText = '',
   recentMessages = [],
   dependencyOutputs = [],
   humanRedirects = [],
@@ -86,6 +129,9 @@ export function buildCollaborationPrompt({
 }) {
   const parts = [];
   parts.push(`You are ${agent.name} (${agent.id}), collaborating live under CEO T3 in a multi-agent engineering workspace.`);
+  if (agent.type === 'clone' && agent.parent_id) {
+    parts.push(cloneIdentityText(agent, teamRoster));
+  }
   parts.push(`Phase: ${phase || 'execute'} | Role: ${role || 'contributor'}`);
   parts.push(`Workspace: ${workspace || process.cwd()}${isolated ? ' (isolated git worktree)' : ''}`);
   parts.push(`Objective: ${objective}`);
@@ -95,11 +141,25 @@ export function buildCollaborationPrompt({
     parts.push(`Active Team: ${teamRoster.map(a => `@${a.id} (${a.name}, ${a.capabilities?.slice(0, 3).join('/') || 'agent'})`).join(', ')}`);
   }
 
+  if (agentSkillsText) {
+    parts.push('');
+    parts.push(agentSkillsText);
+  }
+
   if (sharedMemories.length) {
     parts.push('');
     parts.push('Shared Second Brain (relevant prior knowledge):');
-    for (const m of sharedMemories.slice(0, 6)) {
-      parts.push(`- [${m.category}] ${m.title}: ${short(m.content, 360)}`);
+    for (const m of sharedMemories.slice(0, 4)) {
+      parts.push(`- [${m.category}] ${m.title}: ${short(m.content, 220)}`);
+    }
+  }
+
+  if (archivedContext.length) {
+    parts.push('');
+    parts.push('Prior Archived Context (imported to Archive Port — remember what the user wanted previously):');
+    for (const arch of archivedContext.slice(-2)) {
+      parts.push(`--- Archive ${arch.id} (${arch.token_count || 0} tokens cleared) ---`);
+      parts.push(short(arch.continuity_summary || '', 1200));
     }
   }
 
@@ -114,10 +174,10 @@ export function buildCollaborationPrompt({
   if (recentMessages.length) {
     parts.push('');
     parts.push('Recent Team Chat Context:');
-    for (const msg of recentMessages.slice(-8)) {
+    for (const msg of recentMessages.slice(-6)) {
       const from = msg.from_agent_id || 'system';
       const to = msg.to_agent_id ? ` -> ${msg.to_agent_id}` : '';
-      parts.push(`- [${msg.kind}] ${from}${to}: ${short(msg.content, 320)}`);
+      parts.push(`- [${msg.kind}] ${from}${to}: ${short(msg.content, 200)}`);
     }
   }
 
@@ -126,7 +186,7 @@ export function buildCollaborationPrompt({
     parts.push('Upstream Peer Work & Findings:');
     for (const dep of dependencyOutputs) {
       parts.push(`--- ${dep.label} (${dep.agentName || dep.agentId}) [${dep.ok ? 'OK' : 'FAILED'}] ---`);
-      parts.push(short(dep.output || dep.error || '(no output)', 5000));
+      parts.push(short(dep.output || dep.error || '(no output)', 1800));
     }
   }
 
@@ -135,15 +195,8 @@ export function buildCollaborationPrompt({
   parts.push(stepPrompt || objective);
 
   parts.push('');
-  parts.push('Collaboration Protocol:');
-  parts.push('- Work concretely in the workspace. Be concise, accurate, and verify your changes.');
-  parts.push('- You may emit optional single-line tags to collaborate live with teammates and Shared Brain:');
-  parts.push('  [FINDING: <category>] <important discovery>');
-  parts.push('  [QUESTION @<agent_id>] <specific question for a teammate>');
-  parts.push('  [DELEGATE @<agent_id>] <specific bounded subtask>');
-  parts.push('  [DECISION] <architectural or implementation decision>');
-  parts.push('  [MEMORY: <category>] <title> :: <reusable knowledge>');
-  parts.push('  [TEST: PASS|FAIL] <verification or test result>');
+  parts.push(CONCISE_REPLY_RULE);
+  parts.push('- Optional single-line tags when relevant: [FINDING: <cat>] | [QUESTION @<agent>] | [DELEGATE @<agent>] | [DECISION] | [MEMORY: <cat>] title :: body | [TEST: PASS|FAIL]');
 
   return parts.join('\n');
 }
