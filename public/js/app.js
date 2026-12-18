@@ -1156,7 +1156,7 @@ function bindUI() {
                 const b = ev.currentTarget;
                 setBtnLoading(b, true, 'Checking...');
                 try {
-                  await api('/api/agents/detect', { method: 'POST', body: '{}' });
+                  await api('/api/agents/refresh', { method: 'POST', body: '{}' });
                   await loadAgents();
                   const updated = state.agents.find(a => a.id === id);
                   if (updated?.auth_status === 'authenticated') {

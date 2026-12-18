@@ -30,6 +30,39 @@ test('OpenCode, Clixad, and unified Antigravity/Gemini adapters build clean args
   assert.deepEqual(cd.buildRunArgs('hi', { oneShot: true }).args, ['ask', 'hi']);
 });
 
+test('MCPManager keeps stored HTTP headers when an edit round-trips the masked public view', () => {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 't3-mcp-headers-'));
+  const db = openDb(path.join(tmp, 't3.db'));
+  const store = new Store(db);
+  const mcp = new MCPManager(store);
+
+  try {
+    const saved = mcp.save({
+      name: 'Secure API',
+      transport: 'http',
+      url: 'https://example.com/mcp',
+      headers: { Authorization: 'Bearer real-secret', 'X-Api-Key': 'key-123' },
+    });
+    assert.deepEqual(saved.headers, { Authorization: '***', 'X-Api-Key': '***' });
+
+    const listed = mcp.list().find(s => s.id === saved.id);
+    assert.deepEqual(listed.headers, { Authorization: '***', 'X-Api-Key': '***' });
+
+    // An edit form sends the listed (masked) object back.
+    mcp.save({ ...listed, name: 'Secure API (renamed)' });
+    const stored = mcp.get(saved.id);
+    assert.equal(stored.name, 'Secure API (renamed)');
+    assert.deepEqual(stored.headers, { Authorization: 'Bearer real-secret', 'X-Api-Key': 'key-123' });
+
+    // An empty value removes a single header; omitted ones are preserved.
+    mcp.save({ ...mcp.list().find(s => s.id === saved.id), headers: { 'X-Api-Key': '' } });
+    assert.deepEqual(mcp.get(saved.id).headers, { Authorization: 'Bearer real-secret' });
+  } finally {
+    db.close();
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
 test('MCPManager connects to a real stdio MCP server, lists tools, and calls a tool via JSON-RPC 2.0', async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 't3-mcp-'));
   const db = openDb(path.join(tmp, 't3.db'));

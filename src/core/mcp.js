@@ -101,6 +101,36 @@ async function rpcStdio(serverCfg, method, params = {}, timeoutMs = 15_000) {
   });
 }
 
+const MASKED_HEADER = '***';
+
+/**
+ * Merge a header patch from the UI/API with the stored headers.
+ * `list()` returns header values as `***`, so an edit form that round-trips the
+ * public object must not overwrite the real credentials with the mask. An empty
+ * string removes a header; omitted headers are preserved.
+ */
+function mergeHeaders(rawHeaders, existingHeaders = {}) {
+  const existing = existingHeaders && typeof existingHeaders === 'object' && !Array.isArray(existingHeaders)
+    ? existingHeaders
+    : {};
+  if (rawHeaders === undefined || rawHeaders === null || typeof rawHeaders !== 'object' || Array.isArray(rawHeaders)) {
+    return Object.keys(existing).length ? existing : undefined;
+  }
+  const out = {};
+  for (const [key, value] of Object.entries(rawHeaders)) {
+    const text = String(value ?? '');
+    if (text === MASKED_HEADER) {
+      if (existing[key] !== undefined) out[key] = existing[key];
+    } else if (text.trim()) {
+      out[key] = text;
+    }
+  }
+  for (const [key, value] of Object.entries(existing)) {
+    if (!(key in rawHeaders) && !(key in out)) out[key] = value;
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 /** Resolve `${ENV_VAR}` placeholders in HTTP header values from `process.env` at request time. */
 function resolveHeaderTemplates(rawHeaders = {}) {
   const out = {};
@@ -230,7 +260,7 @@ export class MCPManager {
       command: transport === 'stdio' ? String(input.command || '').trim() : '',
       args: transport === 'stdio' ? args : [],
       url: transport === 'http' ? String(input.url || '').trim() : '',
-      headers: input.headers && typeof input.headers === 'object' ? input.headers : (existing?.headers || undefined),
+      headers: mergeHeaders(input.headers, existing?.headers),
       enabled: input.enabled !== false,
       status: existing?.status || 'configured',
       tools: existing?.tools || [],
